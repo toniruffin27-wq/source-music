@@ -140,5 +140,11 @@ val prepareRobolectricJars by tasks.registering(Copy::class) {
 tasks.withType<Test>().configureEach {
     dependsOn(prepareRobolectricJars)
     systemProperty("robolectric.offline", "true")
+    val jarDir = layout.buildDirectory.dir("robolectric-jars")
+    doFirst {
+        val files = jarDir.get().asFile.listFiles()?.toList().orEmpty()
+        files.forEach { println("ROBOLECTRIC_JAR ${it.name} ${it.length()} isFile=${it.isFile}") }
+        check(files.size >= 2) { "Robolectric runtime jars missing in ${jarDir.get().asFile}" }
+    }
     systemProperty("robolectric.dependency.dir", layout.buildDirectory.dir("robolectric-jars").get().asFile.absolutePath)
 }
