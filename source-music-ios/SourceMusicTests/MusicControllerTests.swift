@@ -57,7 +57,8 @@ final class MusicControllerTests: XCTestCase {
         c.selectBrowseSource(.jamendo)
         await c.runSearch("b")
         XCTAssertEqual(c.nowPlaying.track?.source, .soundcloud)
-        await c.play(c.search.results, index: 0)
+        // Explicit pick from the Jamendo catalog (switching re-runs the last query in the background, so pick directly).
+        await c.play(DemoCatalog.tracks(.jamendo), index: 0)
         XCTAssertEqual(c.nowPlaying.track?.source, .jamendo)
         XCTAssertEqual(engine.played.count, 2)
     }
