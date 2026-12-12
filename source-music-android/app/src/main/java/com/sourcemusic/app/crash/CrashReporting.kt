@@ -3,7 +3,7 @@ package com.sourcemusic.app.crash
 import android.content.Context
 import io.sentry.android.core.SentryAndroid
 
-/** Crash reporting only - no analytics, no ads. Inert unless a Sentry DSN is configured. */
+/** Crash reporting only - no analytics, no ads. Inert unless a Sentry DSN is configured at build time. */
 object CrashReporting {
     var enabled: Boolean = false
         private set

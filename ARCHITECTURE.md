@@ -1,42 +1,38 @@
-# Source Music architecture
+# Source Music architecture (0.2.0)
 
-Both apps share one shape: **UI -> view model -> EntitlementGate / OfflineManager -> SevenDigitalRepository**.
-`SevenDigitalRepository` has two implementations: the live 7digital client and the Sandbox Preview provider
-(used when the consumer key is blank).
+Both apps share the same structure and names.
 
-All 7digital calls carry `oauth_consumer_key` + `shopId` and `Accept: application/json`; user calls add
-`Authorization: Bearer <access token>` obtained through the silent-refresh path.
+| Piece | Android | iOS |
+|---|---|---|
+| Source enum (YouTube default) | `model/Models.kt` `MusicSource` | `Models/Models.swift` `MusicSource` |
+| Source rules | `compliance/Policy.kt` | `Compliance/Policy.swift` |
+| API clients + Demo/Preview | `data/Catalogs.kt` | `Data/Catalogs.swift` |
+| Playback owner | `player/MusicController.kt` | `Player/MusicController.swift` |
+| Native audio | `playback/ExoPlaybackEngine.kt` | `Playback/PlaybackEngine.swift` (AVPlayer) |
+| YouTube IFrame Player | `ui/YouTubePlayer.kt` (WebView) | `UI/YouTubePlayer.swift` (WKWebView) |
+| Offline Library | `offline/OfflineLibrary.kt` | `Offline/OfflineLibrary.swift` |
+| Keys | `settings/ApiKeyStore.kt` (encrypted prefs) | `Settings/APIKeyStore.swift` (Keychain) |
+| 0110 lock | `lock/LockGate.kt` + `ui/LockScreen.kt` | `Lock/LockGate.swift` + `UI/LockView.swift` |
+| UI + sidebar | `ui/SourceMusicApp.kt`, `ui/theme/Theme.kt` | `UI/RootView.swift`, `UI/Screens.swift`, `UI/Theme.swift` |
 
-## Screen / flow -> endpoint map
+## Playback never stops on a source switch
+`MusicController` holds two independent pieces of state:
+- `activeBrowseSource`: which catalog Search uses. Changing it only resets search results.
+- `nowPlaying`: track, queue, position, playing flag. Only `play(queue, index)` (an explicit pick) replaces it.
 
-| Screen / flow | 7digital endpoint(s) | Android implementation | iOS implementation | Local storage | DRM / entitlement rule |
-| --- | --- | --- | --- | --- | --- |
-| **Auth** (Profile -> Sign in) | `GET {AUTH}/oauth2/authorize` (code + PKCE S256), `POST {AUTH}/oauth2/token` (`authorization_code`, `refresh_token`) | `AuthManager`, `Pkce`, `HttpTokenEndpoint`; browser + `sourcemusic://oauth/callback` intent filter | `AuthManager` (actor), `PKCE`, `HTTPTokenEndpoint`, `WebAuthenticator` (ASWebAuthenticationSession) | EncryptedSharedPreferences (AES256-GCM) / Keychain `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` | State checked; token refreshed silently 60 s before expiry, one refresh shared by concurrent callers; failed refresh signs out |
-| **Search** | `GET /search?q=&type=track,release,artist&page=&pageSize=50` | `SearchViewModel` (300 ms debounce, 50/page), `SearchScreen` | `SearchViewModel`, `SearchView` | Coil / Kingfisher image cache; artwork URLs in Room / CoreData | Public catalogue; shows 200x200 art (600x600 in player), explicit `E` badge, duration, price tier |
-| **Now Playing** (mini player) | `GET /user/subscription` then `GET /track/stream` (full HLS) or preview (`/track/preview`, HLS/AAC 320, 30 s) | `EntitlementGate.resolvePlayback`, `ExoPlaybackEngine` (Media3: gapless playlist, 5 s equal-power crossfade on two players, `ClippingConfiguration` 30 s) | `EntitlementGate`, `AVPlaybackEngine` (AVQueuePlayer gapless, two-AVPlayer 5 s crossfade, `forwardPlaybackEndTime` 30 s) | Offline cache (`filesDir/offline_drm` SimpleCache) reused for saved tracks | Subscription checked on **every** play; not active / signed out / error => 30 s preview |
-| **Library / Save for Offline** | `GET /user/subscription`, `GET /track/manifest` (Widevine/PlayReady DASH on Android, FairPlay HLS on iOS) | `OfflineManager`, `MediaDrmLicenseCache` (`OfflineLicenseHelper`), `Media3SegmentStore` (`DownloadManager`), `LicenseRenewalScheduler` (`PeriodicWorkRequest` 30 days) | `OfflineManager`, `FairPlayLicenseCache` (persistable keys), `HLSSegmentPersister` (`AVAssetDownloadURLSession`), `LicenseRenewalScheduler` (`BGAppRefreshTask`, 30 days) | Android: encrypted segments in `filesDir/offline_drm`, keySetId + expiry in Room `offline_tracks`. iOS: keys in Application Support/`offline_drm` with `NSFileProtectionComplete`, state in CoreData `OfflineTrack` | Subscribers only; licence expiry = now + 30 days; renewal job skips lapsed users; no DRM-free export, ever |
-| **Locker / Purchases** (Library) | `GET /user/locker`, `GET /user/purchases` | `LibraryScreen`, `OfflineManager.saveOwned`, `PrivateOwnedFileStore` | `LibraryView`, `OfflineManager.saveOwned` | DRM-free MP3/FLAC (only where 7digital delivers it) kept in `filesDir/offline_owned` / Application Support (`NSFileProtectionComplete`) | Owned tracks play without subscription; files never leave app-private storage; UI says "Save for Offline" |
-| **Radio** | `GET /track/chart`, `GET /release/bydate` (station seeds) | `RadioScreen` | `RadioView` | - | Each queued track passes the entitlement gate (preview when not subscribed) |
-| **Profile / Entitlements / Legal** | `GET /user/subscription` | `ProfileScreen`, `LegalScreen` (assets `7DIGITAL_EULA_NOTICE.md`, `PRIVACY_POLICY.md`) | `ProfileView`, `LegalView` (bundle resources) | - | Shows status; Sandbox Preview toggle simulates active/lapsed |
-| **Metadata** (bios, reviews, artwork) | `GET /artist/details`, `GET /release/details` (`imageSize=600`) | `MetadataCache` over Room (`artist_bios`, `release_reviews`, `artwork` 600/1200) | `MetadataCache` over CoreData (`ArtistBio`, `ReleaseReview`, `ArtworkCache`) | 7-day read-through cache | - |
+YouTube tracks never touch the native engine; they play only in the visible embedded player, which reports state
+and progress back through a JavaScript bridge. One web view is kept alive and moved between the Now Playing card and
+the pinned player, so changing screens does not stop it. When the app goes to the background
+(Android `ON_PAUSE`, iOS `scenePhase != .active`) or locks, a YouTube track is paused.
 
-## Platform notes
-
-**Android**: `android:allowBackup="false"` plus data-extraction rules excluding everything; R8 (`isMinifyEnabled`,
-`isShrinkResources`) with `proguard-rules.pro`; Sentry auto-init disabled in the manifest and started only when
-`SENTRY_DSN` is set.
-
-**iOS**: `com.apple.developer.default-data-protection = NSFileProtectionComplete` entitlement, the CoreData store and
-every offline file are written with complete protection and excluded from backup. The CoreData model is built in Swift
-(`MetadataStore.model`). `project.yml` is the source of truth; CI generates the Xcode project with XcodeGen.
+## Look
+Day sky from Great Source AI / SourceBots: `#7EC8F0` top, `#FAD6A0` middle, light peach `#FFD8BE` to
+`#FFE5D4` at the bottom. Metallic gold trim `#FFF2B2 → #E6BE68 → #C89B3C → #8F6B24`, gold fill
+`#F8E3A0 → #E6C46A → #C9A13B`, dark text `#2A1A04`, icons `#5C4108`. Pill buttons, 24–28 dp/pt cards.
+The lock pad copies the SourceBots card (`#D90B1A40 → #E6010208`, gold keys `#F3D27A → #D4AF37 → #B8902E`).
 
 ## Tests
-
-| Area | Android | iOS |
-| --- | --- | --- |
-| PKCE S256 (RFC 7636 vector) | `PkceTest` | `PKCETests` |
-| Silent refresh / state check | `AuthManagerTest` | `AuthManagerTests` |
-| Entitlement gate -> 30 s preview | `EntitlementGateTest` | `EntitlementGateTests` |
-| Debounce + pagination | `SearchViewModelTest` | `SearchViewModelTests` |
-| 30-day renewal scheduling | `OfflineAndRenewalTest` (WorkManager test harness) | `OfflineTests` (BGAppRefreshTaskRequest) |
-| Search -> Play -> Save for Offline | `SearchPlayOfflineRoundTripTest` (Robolectric Compose + emulator `androidTest`) | `SearchPlayOfflineUITests` (XCUITest) |
+Android (JVM, `testDebugUnitTest`): controller (default source, switch keeps playback, explicit pick, background
+pause, next/previous, offline), policy flags, lock, API URL building and parsing, default keys, offline library,
+repo-wide banned-string scan, Compose UI round trips (Robolectric). Emulator: `SourceMusicInstrumentedTest`.
+iOS: the same unit suites in `SourceMusicTests`, plus `SourceMusicUITests` (XCUITest, `-uiTesting` demo mode).

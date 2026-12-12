@@ -4,10 +4,9 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.devtools.ksp")
 }
 
-// 7digital sandbox keys: environment variables win, then local.properties, then defaults.
+// Build-time config: environment variables win, then local.properties (git-ignored). Never commit key values.
 val localProps = Properties().apply {
     val f = rootProject.file("local.properties")
     if (f.exists()) f.inputStream().use { load(it) }
@@ -30,16 +29,14 @@ android {
         applicationId = "com.sourcemusic.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        buildConfigField("String", "SEVEN_DIGITAL_AUTH_URL", "\"${cfg("SEVEN_DIGITAL_AUTH_URL", "https://account.7digital.com")}\"")
-        buildConfigField("String", "SEVEN_DIGITAL_API_URL", "\"${cfg("SEVEN_DIGITAL_API_URL", "https://api.7digital.com/1.2")}\"")
-        buildConfigField("String", "SEVEN_DIGITAL_CONSUMER_KEY", "\"${cfg("SEVEN_DIGITAL_CONSUMER_KEY")}\"")
-        buildConfigField("String", "SEVEN_DIGITAL_SHOP_ID", "\"${cfg("SEVEN_DIGITAL_SHOP_ID", "34")}\"")
-        buildConfigField("String", "SEVEN_DIGITAL_REDIRECT_URI", "\"sourcemusic://oauth/callback\"")
         buildConfigField("String", "SENTRY_DSN", "\"${cfg("SENTRY_DSN")}\"")
+        // Default API keys injected at build time (CI passes repository secrets; blank when unset).
+        // A key entered in API Keys & Settings always wins.
+        buildConfigField("String", "DEFAULT_YOUTUBE_API_KEY", "\"${cfg("YOUTUBE_DATA_API_KEY")}\"")
+        buildConfigField("String", "DEFAULT_JAMENDO_CLIENT_ID", "\"${cfg("JAMENDO_CLIENT_ID")}\"")
     }
 
     signingConfigs {
@@ -84,10 +81,6 @@ android {
     }
 }
 
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-}
-
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
@@ -103,19 +96,13 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
-    // Streaming + DRM + offline segments
+    // Native playback for SoundCloud / Jamendo / offline files (YouTube plays only in the embedded IFrame Player)
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
     implementation("androidx.media3:media3-datasource:1.5.1")
-    implementation("androidx.media3:media3-database:1.5.1")
 
-    // Storage
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // Encrypted API key storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
-    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // Network + images
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -131,7 +118,6 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.test:core-ktx:1.6.1")
     testImplementation("androidx.test.ext:junit-ktx:1.2.1")
-    testImplementation("androidx.work:work-testing:2.10.0")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
 

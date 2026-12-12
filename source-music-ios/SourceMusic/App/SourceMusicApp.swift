@@ -2,25 +2,24 @@ import SwiftUI
 
 @main
 struct SourceMusicApp: App {
-    @StateObject private var model: AppModel
+    private let container: AppContainer
+    @StateObject private var controller: MusicController
+    @StateObject private var offline: OfflineLibrary
 
     init() {
-        let container = AppContainer.live()
-        CrashReporting.start(dsn: container.config.sentryDSN)
-        LicenseRenewalScheduler.register {
-            await container.offline.renewAllLicenses() >= 0
-        }
-        _model = StateObject(wrappedValue: AppModel(container: container))
+        let c = AppContainer.live()
+        container = c
+        _controller = StateObject(wrappedValue: c.controller)
+        _offline = StateObject(wrappedValue: c.controller.offline)
     }
 
     var body: some Scene {
         WindowGroup {
-            RootView()
-                .environmentObject(model)
-                .environmentObject(model.search)
-                .environmentObject(model.player)
-                .preferredColorScheme(.dark)
-                .tint(Theme.peachSky)
+            RootView(container: container)
+                .environmentObject(controller)
+                .environmentObject(offline)
+                .preferredColorScheme(.light)
+                .tint(Sm.gold)
         }
     }
 }

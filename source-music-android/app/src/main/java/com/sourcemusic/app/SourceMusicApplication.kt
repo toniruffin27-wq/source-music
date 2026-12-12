@@ -4,8 +4,9 @@ import android.app.Application
 import com.sourcemusic.app.crash.CrashReporting
 
 class SourceMusicApplication : Application() {
-    /** Lazily built so instrumentation/Robolectric tests can supply their own graph without touching the Keystore. */
-    val container: AppContainer by lazy { AppContainer.production(this) }
+    /** Tests may replace this before the activity starts. */
+    var containerOverride: AppContainer? = null
+    val container: AppContainer by lazy { containerOverride ?: AppContainer.production(this) }
 
     override fun onCreate() {
         super.onCreate()

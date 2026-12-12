@@ -25,6 +25,10 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit + Compose round-trip tests (Robolectric), assembleDebug, assembleRelease (R8)
+        env:
+          # Default keys baked into BuildConfig (blank when the secrets are unset). Never echoed.
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug assembleRelease
       - name: Test counts
         if: always()
@@ -37,9 +41,9 @@ jobs:
               s = ET.parse(f).getroot()
               t = int(s.get('tests')); total += t
               fail += int(s.get('failures')); err += int(s.get('errors')); skip += int(s.get('skipped'))
-              if 'RoundTrip' in s.get('name'): compose += t
+              if 'UiTest' in s.get('name'): compose += t
           print(f"UNIT_TESTS total={total} failures={fail} errors={err} skipped={skip}")
-          print(f"COMPOSE_ROUND_TRIP_TESTS={compose}")
+          print(f"COMPOSE_UI_TESTS={compose}")
           PY
       - name: Verify APKs (aapt, size, SHA-256)
         run: |
@@ -65,7 +69,7 @@ jobs:
           path: source-music-android/app/build/test-results/testDebugUnitTest/
 
   instrumented:
-    name: Instrumented Compose round-trip (emulator)
+    name: Instrumented Compose test (emulator)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -137,6 +141,9 @@ jobs:
       - name: Build signed release bundle
         if: steps.gate.outputs.enabled == 'true'
         working-directory: source-music-android
+        env:
+          YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.jks
           cat > keystore.properties <<EOF

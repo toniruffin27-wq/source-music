@@ -1,78 +1,61 @@
 import Foundation
 
-/// Manual dependency graph. Live 7digital client unless the consumer key is blank (Sandbox Preview).
+@MainActor
 final class AppContainer {
-    let config: AppConfig
-    let repository: SevenDigitalRepository
-    let auth: AuthManager?
-    let metadataStore: MetadataStore
-    let metadata: MetadataCache
-    let gate: EntitlementGate
-    let engine: PlaybackEngine
-    let offline: OfflineManager
-    let fileStore: OfflineFileStore
+    let keys: APIKeyStore
+    let controller: MusicController
+    let lockGate: LockGate
+    let youTube: YouTubeHost?
 
-    init(config: AppConfig, repository: SevenDigitalRepository, auth: AuthManager?, metadataStore: MetadataStore,
-         engine: PlaybackEngine, fileStore: OfflineFileStore, persister: SegmentPersisting,
-         scheduler: RenewalScheduling, keyCache: FairPlayLicenseCache?) {
-        self.config = config
-        self.repository = repository
-        self.auth = auth
-        self.metadataStore = metadataStore
-        self.metadata = MetadataCache(repo: repository, store: metadataStore)
-        self.gate = EntitlementGate(repo: repository)
-        self.engine = engine
-        self.fileStore = fileStore
-        self.offline = OfflineManager(repo: repository, gate: gate, metadata: metadataStore, persister: persister,
-                                      fileStore: fileStore, scheduler: scheduler, keyCache: keyCache)
+    init(keys: APIKeyStore, controller: MusicController, lockGate: LockGate, embedYouTube: Bool) {
+        self.keys = keys
+        self.controller = controller
+        self.lockGate = lockGate
+        self.youTube = embedYouTube ? YouTubeHost(controller: controller) : nil
     }
 
-    static func live(arguments: [String] = ProcessInfo.processInfo.arguments) -> AppContainer {
-        let config = AppConfig.fromBundle()
-        if arguments.contains("-uiTesting") {
-            return sandbox(status: arguments.contains("-sandboxLapsed") ? .lapsed : .active, inMemory: true)
+    /// Build-time default keys (injected by CI from repository secrets; blank in source control).
+    /// A key Kate enters in API Keys & Settings always wins over the default.
+    struct DefaultKeys: Sendable {
+        var youTube = ""
+        var jamendo = ""
+
+        static func fromInfoPlist() -> DefaultKeys {
+            func value(_ k: String) -> String {
+                let v = (Bundle.main.object(forInfoDictionaryKey: k) as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return v.hasPrefix("$(") ? "" : v
+            }
+            return DefaultKeys(youTube: value("DefaultYouTubeAPIKey"), jamendo: value("DefaultJamendoClientID"))
         }
-        if config.useSandboxPreview {
-            return sandbox(status: .active, inMemory: false)
-        }
-        let fileStore = OfflineFileStore()
-        let auth = AuthManager(
-            authorizeEndpoint: config.authorizeEndpoint,
-            clientId: config.consumerKey,
-            redirectURI: config.redirectURI,
-            store: KeychainTokenStore(),
-            endpoint: HTTPTokenEndpoint(tokenURL: config.tokenEndpoint, clientId: config.consumerKey)
-        )
-        let keyCache = FairPlayLicenseCache(store: fileStore, certificateURL: config.fairPlayCertificateURL) {
-            config.apiBaseURL.appendingPathComponent("track/license")
-        }
-        return AppContainer(
-            config: config,
-            repository: RemoteSevenDigitalRepository(config: config, auth: auth),
-            auth: auth,
-            metadataStore: MetadataStore(),
-            engine: AVPlaybackEngine(keyCache: keyCache),
-            fileStore: fileStore,
-            persister: HLSSegmentPersister(keyCache: keyCache),
-            scheduler: LicenseRenewalScheduler(),
-            keyCache: keyCache
-        )
     }
 
-    static func sandbox(status: SubscriptionStatus, inMemory: Bool,
-                        engine: PlaybackEngine = AVPlaybackEngine(),
-                        scheduler: RenewalScheduling = LicenseRenewalScheduler()) -> AppContainer {
-        let fileStore = OfflineFileStore()
-        return AppContainer(
-            config: AppConfig.fromBundle(),
-            repository: SandboxPreviewRepository(subscriptionStatus: status),
-            auth: nil,
-            metadataStore: MetadataStore(inMemory: inMemory),
-            engine: engine,
-            fileStore: fileStore,
-            persister: SandboxSegmentPersister(store: fileStore),
-            scheduler: scheduler,
-            keyCache: nil
-        )
+    nonisolated static func catalogs(http: HTTPGetter, keys: APIKeyStore, defaults: DefaultKeys = DefaultKeys()) -> [MusicSource: MusicCatalog] {
+        func pick(_ user: String, _ fallback: String) -> String {
+            user.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : user
+        }
+        return [
+            .youtube: YouTubeDataAPIClient(http: http, apiKey: { pick(keys.youTubeAPIKey, defaults.youTube) }),
+            .soundcloud: SoundCloudAPIClient(http: http, token: { keys.soundCloudToken }),
+            .jamendo: JamendoAPIClient(http: http, clientId: { pick(keys.jamendoClientId, defaults.jamendo) }),
+        ]
+    }
+
+    /// -uiTesting: in-memory keys (labelled Demo/Preview tracks), a fresh offline folder, and a same-size
+    /// placeholder instead of the networked YouTube web player.
+    static func live() -> AppContainer {
+        let uiTesting = ProcessInfo.processInfo.arguments.contains("-uiTesting")
+        let keys: APIKeyStore = uiTesting ? InMemoryAPIKeyStore() : KeychainAPIKeyStore()
+        let fm = FileManager.default
+        let dir: URL
+        if uiTesting {
+            dir = fm.temporaryDirectory.appendingPathComponent("offline-" + UUID().uuidString)
+        } else {
+            let support = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+                ?? fm.temporaryDirectory
+            dir = support.appendingPathComponent("Offline")
+        }
+        let offline = OfflineLibrary(dir: dir, downloader: LiveDownloader())
+        let controller = MusicController(catalogs: catalogs(http: URLSessionGetter(), keys: keys, defaults: uiTesting ? DefaultKeys() : DefaultKeys.fromInfoPlist()), engine: AVPlaybackEngine(), offline: offline)
+        return AppContainer(keys: keys, controller: controller, lockGate: LockGate(), embedYouTube: !uiTesting)
     }
 }

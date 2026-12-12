@@ -1,19 +1,14 @@
 # Source Music R8 rules
-# Keep source line info for crash reports (Sentry), hide original file names.
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 -renamesourcefileattribute SourceFile
 
-# Room entities / DAOs (generated code references them reflectively by name)
--keep class com.sourcemusic.app.data.local.** { *; }
--keep class * extends androidx.room.RoomDatabase { <init>(); }
+# Domain models: keep names stable for crash reports
+-keep class com.sourcemusic.app.model.** { *; }
 
-# WorkManager instantiates workers reflectively
--keep class * extends androidx.work.ListenableWorker {
-    public <init>(android.content.Context, androidx.work.WorkerParameters);
+# The embedded YouTube IFrame Player calls these from JavaScript
+-keepclassmembers class com.sourcemusic.app.ui.YouTubeHost$Bridge {
+    @android.webkit.JavascriptInterface <methods>;
 }
-
-# Domain models are parsed by hand from JSON; keep names stable for crash reports
--keep class com.sourcemusic.app.data.model.** { *; }
 
 # OkHttp / Okio optional platform integrations
 -dontwarn okhttp3.internal.platform.**

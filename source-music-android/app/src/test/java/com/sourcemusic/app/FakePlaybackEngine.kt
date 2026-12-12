@@ -1,31 +1,27 @@
 package com.sourcemusic.app
 
+import com.sourcemusic.app.playback.EngineState
 import com.sourcemusic.app.playback.PlaybackEngine
-import com.sourcemusic.app.playback.PlayerUiState
-import com.sourcemusic.app.playback.QueueEntry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** JVM stand-in for ExoPlayer in Robolectric tests; records the queue it was given. */
+/** JVM stand-in for ExoPlayer; records every call so tests can prove playback was not interrupted. */
 class FakePlaybackEngine : PlaybackEngine {
-    private val _state = MutableStateFlow(PlayerUiState())
-    override val state: StateFlow<PlayerUiState> = _state
-    override var crossfadeEnabled: Boolean = true
-    var queue: List<QueueEntry> = emptyList()
-        private set
-    private var index = 0
+    private val _state = MutableStateFlow(EngineState())
+    override val state: StateFlow<EngineState> = _state
+    val played = mutableListOf<String>()
+    var lastHeaders: Map<String, String> = emptyMap()
+    var stopCount = 0
+    var pauseCount = 0
 
-    override fun playQueue(entries: List<QueueEntry>, startIndex: Int) {
-        queue = entries
-        index = startIndex
-        publish(true)
+    override fun play(uri: String, headers: Map<String, String>) {
+        played += uri; lastHeaders = headers
+        _state.value = EngineState(isPlaying = true, positionMs = 0, durationMs = 10_000, endedCount = _state.value.endedCount)
     }
-    override fun pause() = publish(false)
-    override fun resume() = publish(true)
-    override fun skipNext() { if (index < queue.lastIndex) index++; publish(true) }
-    override fun release() { queue = emptyList() }
-    private fun publish(playing: Boolean) {
-        val e = queue.getOrNull(index)
-        _state.value = PlayerUiState(e?.track, playing, e?.grant?.isPreview == true, queue.size, index)
-    }
+    override fun pause() { pauseCount++; _state.value = _state.value.copy(isPlaying = false) }
+    override fun resume() { _state.value = _state.value.copy(isPlaying = true) }
+    override fun seekTo(positionMs: Long) { _state.value = _state.value.copy(positionMs = positionMs) }
+    override fun stop() { stopCount++; _state.value = _state.value.copy(isPlaying = false) }
+    override fun release() {}
+    fun finishItem() { _state.value = _state.value.copy(isPlaying = false, endedCount = _state.value.endedCount + 1) }
 }
