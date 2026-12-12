@@ -1,0 +1,129 @@
+name: iOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: XcodeGen, Simulator build, unit + XCUITest round-trip
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: source-music-ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate SourceMusic.xcodeproj
+        run: xcodegen generate
+      - name: Pick simulator
+        id: sim
+        run: |
+          xcodebuild -version
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; c=[x for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')]; print(sorted(c,key=lambda x:x['name'])[-1]['udid'])")
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices available | grep "$UDID"
+      - name: Build for testing (iOS Simulator)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -project SourceMusic.xcodeproj -scheme SourceMusic \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath DerivedData -quiet
+      - name: Unit tests (SourceMusicTests)
+        run: |
+          xcodebuild test-without-building -project SourceMusic.xcodeproj -scheme SourceMusic \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath DerivedData \
+            -only-testing:SourceMusicTests -resultBundlePath unit.xcresult
+      - name: XCUITest round-trip (SourceMusicUITests)
+        run: |
+          xcodebuild test-without-building -project SourceMusic.xcodeproj -scheme SourceMusic \
+            -destination "id=${{ steps.sim.outputs.udid }}" -derivedDataPath DerivedData \
+            -only-testing:SourceMusicUITests -resultBundlePath ui.xcresult
+      - name: Test counts
+        if: always()
+        run: |
+          for r in unit ui; do
+            if [ -d "$r.xcresult" ]; then
+              echo "== $r"
+              xcrun xcresulttool get test-results summary --path "$r.xcresult" --compact | python3 -c "import json,sys; d=json.load(sys.stdin); print('XCRESULT_$r', {k:d.get(k) for k in ['result','totalTestCount','passedTests','failedTests','skippedTests']})"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-xcresults
+          path: |
+            source-music-ios/unit.xcresult
+            source-music-ios/ui.xcresult
+
+  testflight:
+    name: TestFlight upload (guarded)
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    env:
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+      APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+    defaults:
+      run:
+        working-directory: source-music-ios
+    steps:
+      - name: Check Apple signing secrets
+        id: gate
+        working-directory: .
+        run: |
+          if [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_CERT_P12_BASE64" ] && [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_KEY_P8_BASE64" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Apple signing secrets not configured - skipping TestFlight upload."
+          fi
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
+      - name: Import signing certificate
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          KC=$RUNNER_TEMP/signing.keychain-db
+          security create-keychain -p "" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "" "$KC"
+          echo "$APPLE_CERT_P12_BASE64" | base64 -d > $RUNNER_TEMP/cert.p12
+          security import $RUNNER_TEMP/cert.p12 -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "" "$KC"
+          security list-keychain -d user -s "$KC"
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_KEY_P8_BASE64" | base64 -d > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+      - name: Archive and upload to TestFlight
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          brew install xcodegen
+          printf 'SOURCE_MUSIC_TEAM_ID = %s\n' "$APPLE_TEAM_ID" > Config/Secrets.xcconfig
+          xcodegen generate
+          KEY=~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          xcodebuild archive -project SourceMusic.xcodeproj -scheme SourceMusic -configuration Release \
+            -destination "generic/platform=iOS" -archivePath $RUNNER_TEMP/SourceMusic.xcarchive \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          cat > $RUNNER_TEMP/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath $RUNNER_TEMP/SourceMusic.xcarchive \
+            -exportOptionsPlist $RUNNER_TEMP/ExportOptions.plist -exportPath $RUNNER_TEMP/export \
+            -allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID"

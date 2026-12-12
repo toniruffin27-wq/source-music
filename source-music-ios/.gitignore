@@ -1,0 +1,7 @@
+SourceMusic.xcodeproj/
+Config/Secrets.xcconfig
+DerivedData/
+build/
+*.xcresult
+SourceMusic/Info.plist
+SourceMusic/SourceMusic.entitlements

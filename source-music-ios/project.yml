@@ -1,0 +1,99 @@
+name: SourceMusic
+options:
+  bundleIdPrefix: com.sourcemusic
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+packages:
+  Kingfisher:
+    url: https://github.com/onevcat/Kingfisher
+    from: "7.12.0"
+  Sentry:
+    url: https://github.com/getsentry/sentry-cocoa
+    from: "8.40.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    "CODE_SIGN_IDENTITY[sdk=iphonesimulator*]": "-"
+    DEVELOPMENT_TEAM: "$(SOURCE_MUSIC_TEAM_ID)"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  SourceMusic:
+    type: application
+    platform: iOS
+    sources:
+      - path: SourceMusic
+      - path: ../legal
+        buildPhase: resources
+    dependencies:
+      - package: Kingfisher
+      - package: Sentry
+        product: Sentry
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sourcemusic.app
+        PRODUCT_NAME: SourceMusic
+        INFOPLIST_KEY_CFBundleDisplayName: Source Music
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+        ENABLE_PREVIEWS: YES
+    info:
+      path: SourceMusic/Info.plist
+      properties:
+        CFBundleDisplayName: Source Music
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.sourcemusic.app.license-renewal]
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.sourcemusic.app.oauth
+            CFBundleURLSchemes: [sourcemusic]
+        SevenDigitalAuthURL: $(SEVEN_DIGITAL_AUTH_URL)
+        SevenDigitalAPIURL: $(SEVEN_DIGITAL_API_URL)
+        SevenDigitalConsumerKey: $(SEVEN_DIGITAL_CONSUMER_KEY)
+        SevenDigitalShopID: $(SEVEN_DIGITAL_SHOP_ID)
+        SevenDigitalFairPlayCertificateURL: $(SEVEN_DIGITAL_FAIRPLAY_CERT_URL)
+        SentryDSN: $(SENTRY_DSN)
+    entitlements:
+      path: SourceMusic/SourceMusic.entitlements
+      properties:
+        com.apple.developer.default-data-protection: NSFileProtectionComplete
+    scheme:
+      testTargets:
+        - SourceMusicTests
+        - SourceMusicUITests
+      gatherCoverageData: false
+  SourceMusicTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: SourceMusicTests
+    dependencies:
+      - target: SourceMusic
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sourcemusic.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+  SourceMusicUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: SourceMusicUITests
+    dependencies:
+      - target: SourceMusic
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sourcemusic.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: SourceMusic
