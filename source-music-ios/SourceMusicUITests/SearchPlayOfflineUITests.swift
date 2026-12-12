@@ -21,7 +21,7 @@ final class SearchPlayOfflineUITests: XCTestCase {
         let field = app.textFields["search_field"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.tap()
-        field.typeText("Peach Sky")
+        field.typeText("Peach Sky\n")
 
         let play = app.buttons["play_sandbox-track-8"]
         XCTAssertTrue(play.waitForExistence(timeout: 15))
@@ -48,7 +48,7 @@ final class SearchPlayOfflineUITests: XCTestCase {
         let field = app.textFields["search_field"]
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         field.tap()
-        field.typeText("Peach Sky")
+        field.typeText("Peach Sky\n")
         let play = app.buttons["play_sandbox-track-8"]
         XCTAssertTrue(play.waitForExistence(timeout: 15))
         play.tap()

@@ -73,7 +73,14 @@ class ExoPlaybackEngine(context: Context) : PlaybackEngine {
         return builder.build()
     }
 
-    override fun playQueue(entries: List<QueueEntry>, startIndex: Int) {
+    /** ExoPlayer must only be touched on its application (main) looper; callers may be on any thread. */
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block() else handler.post(block)
+    }
+
+    override fun playQueue(entries: List<QueueEntry>, startIndex: Int) = onMain { playQueueOnMain(entries, startIndex) }
+
+    private fun playQueueOnMain(entries: List<QueueEntry>, startIndex: Int) {
         if (entries.isEmpty()) return
         queue = entries
         index = startIndex.coerceIn(0, entries.lastIndex)
@@ -131,10 +138,12 @@ class ExoPlaybackEngine(context: Context) : PlaybackEngine {
         }
     }
 
-    override fun pause() { players.forEach { it.pause() }; publish() }
-    override fun resume() { players[active].play(); publish() }
+    override fun pause() = onMain { players.forEach { it.pause() }; publish() }
+    override fun resume() = onMain { players[active].play(); publish() }
 
-    override fun skipNext() {
+    override fun skipNext() = onMain { skipNextOnMain() }
+
+    private fun skipNextOnMain() {
         if (index >= queue.lastIndex) return
         fadeStartedAt = -1L
         if (crossfadeEnabled) {
@@ -163,7 +172,7 @@ class ExoPlaybackEngine(context: Context) : PlaybackEngine {
         )
     }
 
-    override fun release() {
+    override fun release() = onMain {
         handler.removeCallbacks(tick)
         queue = emptyList()
         players.forEach { it.release() }
