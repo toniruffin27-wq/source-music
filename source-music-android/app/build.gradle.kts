@@ -128,13 +128,17 @@ dependencies {
 
 // Robolectric's Android runtime jar is fetched by Gradle (cached, retried) instead of Robolectric's own downloader,
 // which failed on CI runners; tests then run Robolectric in offline mode against that jar.
-val robolectricRuntime: Configuration by configurations.creating { isTransitive = false }
+// Two configurations on purpose: one configuration holding both versions would let
+// Gradle conflict resolution silently keep only the newer jar.
+val robolectricSdk34: Configuration by configurations.creating { isTransitive = false }
+val robolectricSdk35: Configuration by configurations.creating { isTransitive = false }
 dependencies {
-    robolectricRuntime("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
-    robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    robolectricSdk34("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+    robolectricSdk35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
 }
 val prepareRobolectricJars by tasks.registering(Copy::class) {
-    from(robolectricRuntime)
+    from(robolectricSdk34)
+    from(robolectricSdk35)
     into(layout.buildDirectory.dir("robolectric-jars"))
 }
 tasks.withType<Test>().configureEach {
