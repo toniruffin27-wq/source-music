@@ -49,7 +49,7 @@ enum Policy {
         <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
         <style>html,body{margin:0;padding:0;background:#000;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%}</style></head>
         <body><iframe id="player" src="\(src)" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>
-        <script src="https://www.youtube.com/iframe_api"><\/script>
+        <script src="https://www.youtube.com/iframe_api"></script>
         <script>
         var player;
         function smSend(kind,a,b){
@@ -65,7 +65,7 @@ enum Policy {
         function smPlay(){ if(player&&player.playVideo){player.playVideo();} }
         function smPause(){ if(player&&player.pauseVideo){player.pauseVideo();} }
         function smSeek(ms){ if(player&&player.seekTo){player.seekTo(ms/1000,true);} }
-        <\/script></body></html>
+        </script></body></html>
         """
     }
 

@@ -45,6 +45,8 @@ final class PolicyTests: XCTestCase {
         XCTAssertEqual(Policy.youTubeEmbedURL("abc123"), "https://www.youtube.com/embed/abc123?enablejsapi=1&playsinline=1")
         let html = Policy.youTubePlayerHTML("abc123")
         XCTAssertTrue(html.contains("https://www.youtube.com/iframe_api"))
+        XCTAssertTrue(html.contains("</script>"))
+        XCTAssertFalse(html.contains("<\\/"))
         XCTAssertTrue(html.contains("https://www.youtube.com/embed/abc123?enablejsapi=1&playsinline=1"))
         XCTAssertFalse(Policy.youTubePlayerHTML("a\"><script>").contains("\"><script>"))
     }

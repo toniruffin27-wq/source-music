@@ -61,6 +61,8 @@ class PolicyTest {
         assertTrue(html.contains("https://www.youtube.com/iframe_api"))
         assertTrue(html.contains("https://www.youtube.com/embed/abc123?enablejsapi=1&playsinline=1"))
         assertFalse(html.contains("<script>alert"))
+        assertTrue("script tags must close normally", html.contains("</script>"))
+        assertFalse(html.contains("<\\/"))
         // Hostile ids are stripped to the YouTube id alphabet
         assertFalse(Policy.youTubePlayerHtml("a\"><script>").contains("\"><script>"))
     }
