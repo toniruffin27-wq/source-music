@@ -181,13 +181,13 @@ object DemoCatalog {
             Track("demo-yt-1", source, "Demo/Preview: Lofi Radio", "Lofi Girl (YouTube)", youtubeVideoId = "jfKfPfyJRdk", isDemo = true),
         )
         MusicSource.SOUNDCLOUD -> listOf(
-            Track("demo-sc-1", source, "Demo/Preview: Golden Hour Tone", "Source Music Demo", durationSec = 10, streamUrl = DEMO_AUDIO, isDemo = true),
-            Track("demo-sc-2", source, "Demo/Preview: Peach Sky Tone", "Source Music Demo", durationSec = 10, streamUrl = DEMO_AUDIO, isDemo = true),
+            Track("demo-sc-1", source, "Demo/Preview: Golden Hour Tone", "Source Music Demo", durationSec = 45, streamUrl = DEMO_AUDIO, isDemo = true),
+            Track("demo-sc-2", source, "Demo/Preview: Peach Sky Tone", "Source Music Demo", durationSec = 45, streamUrl = DEMO_AUDIO, isDemo = true),
         )
         MusicSource.JAMENDO -> listOf(
-            Track("demo-jm-1", source, "Demo/Preview: Creative Commons Tone", "Source Music Demo", durationSec = 10,
+            Track("demo-jm-1", source, "Demo/Preview: Creative Commons Tone", "Source Music Demo", durationSec = 45,
                 streamUrl = DEMO_AUDIO, downloadUrl = DEMO_AUDIO, downloadAllowed = true, isDemo = true),
-            Track("demo-jm-2", source, "Demo/Preview: Stream-Only Tone", "Source Music Demo", durationSec = 10,
+            Track("demo-jm-2", source, "Demo/Preview: Stream-Only Tone", "Source Music Demo", durationSec = 45,
                 streamUrl = DEMO_AUDIO, downloadUrl = null, downloadAllowed = false, isDemo = true),
         )
     }

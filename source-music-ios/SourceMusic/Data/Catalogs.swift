@@ -234,14 +234,14 @@ enum DemoCatalog {
             return [Track(id: "demo-yt-1", source: .youtube, title: "Demo/Preview: Lofi Radio", artist: "Lofi Girl (YouTube)", youtubeVideoId: "jfKfPfyJRdk", isDemo: true)]
         case .soundcloud:
             return [
-                Track(id: "demo-sc-1", source: .soundcloud, title: "Demo/Preview: Golden Hour Tone", artist: "Source Music Demo", durationSec: 10, streamURL: demoAudio, isDemo: true),
-                Track(id: "demo-sc-2", source: .soundcloud, title: "Demo/Preview: Peach Sky Tone", artist: "Source Music Demo", durationSec: 10, streamURL: demoAudio, isDemo: true),
+                Track(id: "demo-sc-1", source: .soundcloud, title: "Demo/Preview: Golden Hour Tone", artist: "Source Music Demo", durationSec: 45, streamURL: demoAudio, isDemo: true),
+                Track(id: "demo-sc-2", source: .soundcloud, title: "Demo/Preview: Peach Sky Tone", artist: "Source Music Demo", durationSec: 45, streamURL: demoAudio, isDemo: true),
             ]
         case .jamendo:
             return [
-                Track(id: "demo-jm-1", source: .jamendo, title: "Demo/Preview: Creative Commons Tone", artist: "Source Music Demo", durationSec: 10,
+                Track(id: "demo-jm-1", source: .jamendo, title: "Demo/Preview: Creative Commons Tone", artist: "Source Music Demo", durationSec: 45,
                       streamURL: demoAudio, downloadURL: demoAudio, downloadAllowed: true, isDemo: true),
-                Track(id: "demo-jm-2", source: .jamendo, title: "Demo/Preview: Stream-Only Tone", artist: "Source Music Demo", durationSec: 10,
+                Track(id: "demo-jm-2", source: .jamendo, title: "Demo/Preview: Stream-Only Tone", artist: "Source Music Demo", durationSec: 45,
                       streamURL: demoAudio, downloadURL: nil, downloadAllowed: false, isDemo: true),
             ]
         }

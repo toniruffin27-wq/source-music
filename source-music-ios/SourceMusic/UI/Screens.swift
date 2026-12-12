@@ -53,6 +53,7 @@ struct NowPlayingView: View {
         }
         .frame(width: 300, height: 300)
         .goldTrim(RoundedRectangle(cornerRadius: Sm.cardRadius), width: 2)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("album_art_card")
     }
 

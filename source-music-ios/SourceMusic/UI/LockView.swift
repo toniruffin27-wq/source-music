@@ -57,6 +57,7 @@ struct LockView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lock_screen")
     }
 
