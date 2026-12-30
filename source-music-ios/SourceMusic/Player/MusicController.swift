@@ -1,6 +1,6 @@
 import Foundation
 
-/// What is playing right now. Owned by the controller and never touched by browse-source changes.
+/// What is playing right now. Owned by the controller.
 struct NowPlayingState: Equatable {
     var track: Track?
     var queue: [Track] = []
@@ -11,19 +11,16 @@ struct NowPlayingState: Equatable {
 }
 
 struct SearchState: Equatable {
-    var source: MusicSource = .defaultSource
     var query = ""
     var loading = false
     var results: [Track] = []
-    var isDemo = false
     var message: String?
 }
 
-/// The single owner of playback. activeBrowseSource only decides where Search looks; switching it never stops,
-/// pauses or replaces the current track. Only play() (an explicit user pick) changes what plays.
+/// The single owner of playback. YouTube Music plays only in the visible official IFrame Player; legacy
+/// offline files saved by older versions play through the native engine and may continue in the background.
 @MainActor
 final class MusicController: ObservableObject {
-    @Published private(set) var activeBrowseSource: MusicSource = .defaultSource
     @Published private(set) var nowPlaying = NowPlayingState()
     @Published private(set) var search = SearchState()
     @Published var notice: String?
@@ -31,60 +28,71 @@ final class MusicController: ObservableObject {
     @Published private(set) var youTubeSeek: TimeInterval?
 
     let offline: OfflineLibrary
-    private let catalogs: [MusicSource: MusicCatalog]
+    let settings: PlaybackSettings
+    private let catalog: MusicCatalog?
     private let engine: PlaybackEngine
+    private let reporter: EcoIssueReporter?
     private var lastEnded = 0
     private var searchToken = 0
+    private var ducked = false
 
-    init(catalogs: [MusicSource: MusicCatalog], engine: PlaybackEngine, offline: OfflineLibrary) {
-        self.catalogs = catalogs
+    var nowPlayingPublisher: NowPlayingPublishing? {
+        didSet { nowPlayingPublisher?.publish(nowPlaying) }
+    }
+
+    init(catalogs: [MusicSource: MusicCatalog], engine: PlaybackEngine, offline: OfflineLibrary,
+         reporter: EcoIssueReporter? = nil, settings: PlaybackSettings = InMemoryPlaybackSettings()) {
+        self.catalog = catalogs[.youtube]
         self.engine = engine
         self.offline = offline
+        self.settings = settings
+        self.reporter = reporter
         engine.onStateChange = { [weak self] s in self?.onEngine(s) }
     }
 
+    private func setNowPlaying(_ next: NowPlayingState) {
+        if next == nowPlaying { return }
+        nowPlaying = next
+        nowPlayingPublisher?.publish(next)
+    }
+
     private func onEngine(_ s: EngineState) {
-        guard let t = nowPlaying.track, t.source != .youtube else { return }
+        guard let t = nowPlaying.track, t.isLocalAudioFile else { return }
         var n = nowPlaying
         n.isPlaying = s.isPlaying
         n.position = s.position
         if s.duration > 0 { n.duration = s.duration }
-        nowPlaying = n
+        setNowPlaying(n)
         if s.endedCount > lastEnded {
             lastEnded = s.endedCount
             Task { await self.next() }
         }
     }
 
-    // MARK: Browse source (never touches playback)
-
-    func selectBrowseSource(_ source: MusicSource) {
-        guard source != activeBrowseSource else { return }
-        activeBrowseSource = source
-        searchToken += 1
-        let q = search.query
-        search = SearchState(source: source, query: q)
-        if !q.trimmingCharacters(in: .whitespaces).isEmpty {
-            Task { await self.runSearch(q) }
-        }
-    }
+    // MARK: Search
 
     func runSearch(_ query: String) async {
-        let source = activeBrowseSource
-        guard let catalog = catalogs[source] else { return }
+        guard let catalog else {
+            search = SearchState(query: query, message: "Search is not available.")
+            return
+        }
         searchToken += 1
         let token = searchToken
-        search = SearchState(source: source, query: query, loading: true)
-        var next = SearchState(source: source, query: query)
+        search = SearchState(query: query, loading: true)
+        var next = SearchState(query: query)
         do {
             let r = try await catalog.search(query)
             next.results = r.tracks
-            next.isDemo = r.isDemo
             next.message = r.message ?? (r.tracks.isEmpty ? "No results." : nil)
         } catch {
-            next.message = "Search failed: " + error.localizedDescription
+            reporter?.report(
+                severity: "error", category: "network", code: "SEARCH_FAILED",
+                message: "Search request failed (\(type(of: error))).",
+                screen: "search", operation: "search"
+            )
+            next.message = "Search failed. Check the network and try again."
         }
-        if token == searchToken && activeBrowseSource == source { search = next }
+        if token == searchToken { search = next }
     }
 
     // MARK: Playback (explicit user actions only)
@@ -94,38 +102,78 @@ final class MusicController: ObservableObject {
         let i = min(max(index, 0), queue.count - 1)
         let pick = queue[i]
         let t = offline.find(pick.key) ?? pick
-        nowPlaying = NowPlayingState(track: t, queue: queue, index: i, isPlaying: true, position: 0, duration: TimeInterval(t.durationSec))
-        if t.source == .youtube {
-            // YouTube plays only in the visible embedded IFrame Player.
+        lastEnded = 0
+        setNowPlaying(NowPlayingState(track: t, queue: queue, index: i, isPlaying: true, position: 0, duration: TimeInterval(t.durationSec)))
+
+        if !t.isLocalAudioFile {
+            // YouTube Music plays only in the visible official IFrame Player.
+            engine.stop()
+            if (t.youtubeVideoId ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                notice = "This track has no playable video id."
+                reporter?.report(
+                    severity: "warning", category: "logic", code: "TRACK_NO_VIDEO_ID",
+                    message: "A selected track had no playable YouTube Music video id.",
+                    screen: "now_playing", operation: "play"
+                )
+                var n = nowPlaying
+                n.isPlaying = false
+                setNowPlaying(n)
+            }
+            return
+        }
+
+        var resolved = t
+        if let p = t.localPath, !FileManager.default.fileExists(atPath: p) {
+            reporter?.report(
+                severity: "warning", category: "runtime", code: "LEGACY_FILE_MISSING",
+                message: "A saved legacy offline file was missing. Falling back to the YouTube player.",
+                screen: "now_playing", operation: "play"
+            )
+            resolved.localPath = nil
+            guard nowPlaying.track?.key == t.key else { return }
+            var n = nowPlaying
+            n.track = resolved
+            setNowPlaying(n)
             engine.stop()
             return
         }
-        var resolved = t
-        if t.localPath == nil, let catalog = catalogs[t.source] { resolved = await catalog.resolve(t) }
-        guard nowPlaying.track?.key == t.key else { return }
-        let url: URL?
-        if let p = resolved.localPath { url = URL(fileURLWithPath: p) }
-        else if let s = resolved.streamURL { url = DemoCatalog.resolveURL(s) }
-        else { url = nil }
-        guard let playURL = url else { notice = "This track has no playable stream."; return }
-        let headers = resolved.localPath == nil ? (catalogs[t.source]?.streamHeaders() ?? [:]) : [:]
-        engine.play(url: playURL, headers: headers)
+        guard let path = resolved.localPath, nowPlaying.track?.key == t.key else { return }
+        engine.setVolume(ducked ? 0.25 : 1.0)
+        engine.play(url: URL(fileURLWithPath: path), headers: [:])
     }
 
     func togglePlayPause() {
-        guard let t = nowPlaying.track else { return }
+        guard nowPlaying.track != nil else { return }
+        if nowPlaying.isPlaying { pause() } else { resumeFromSystem() }
+    }
+
+    /// Pauses current playback. Used by UI, remote commands and background policy.
+    func pause() {
+        guard let t = nowPlaying.track, nowPlaying.isPlaying else { return }
+        if t.isLocalAudioFile { engine.pause() }
         var n = nowPlaying
-        if t.source != .youtube {
-            if n.isPlaying { engine.pause() } else { engine.resume() }
-        }
-        n.isPlaying = !nowPlaying.isPlaying
-        nowPlaying = n
+        n.isPlaying = false
+        setNowPlaying(n)
+    }
+
+    /// Resumes current playback from lock-screen controls or media commands.
+    func resumeFromSystem() {
+        guard let t = nowPlaying.track, !nowPlaying.isPlaying else { return }
+        if t.isLocalAudioFile { engine.resume() }
+        var n = nowPlaying
+        n.isPlaying = true
+        setNowPlaying(n)
     }
 
     func next() async {
         let n = nowPlaying
-        if n.index < n.queue.count - 1 { await play(n.queue, index: n.index + 1) }
-        else { nowPlaying.isPlaying = false }
+        if n.index < n.queue.count - 1 {
+            await play(n.queue, index: n.index + 1)
+        } else {
+            var copy = n
+            copy.isPlaying = false
+            setNowPlaying(copy)
+        }
     }
 
     func previous() async {
@@ -136,45 +184,72 @@ final class MusicController: ObservableObject {
 
     func seek(to seconds: TimeInterval) {
         guard let t = nowPlaying.track else { return }
-        if t.source == .youtube { youTubeSeek = seconds } else { engine.seek(to: seconds) }
-        nowPlaying.position = seconds
+        let clamped = max(seconds, 0)
+        if t.isLocalAudioFile { engine.seek(to: clamped) } else { youTubeSeek = clamped }
+        var n = nowPlaying
+        n.position = clamped
+        setNowPlaying(n)
     }
 
     func consumeYouTubeSeek() { youTubeSeek = nil }
 
     /// Reports from the embedded YouTube player.
     func onYouTubeState(playing: Bool?, ended: Bool) {
-        guard nowPlaying.track?.source == .youtube else { return }
-        if ended { Task { await self.next() }; return }
-        if let p = playing, p != nowPlaying.isPlaying { nowPlaying.isPlaying = p }
+        guard let t = nowPlaying.track, !t.isLocalAudioFile else { return }
+        if ended {
+            Task { await self.next() }
+            return
+        }
+        if let p = playing, p != nowPlaying.isPlaying {
+            var n = nowPlaying
+            n.isPlaying = p
+            setNowPlaying(n)
+        }
     }
 
     func onYouTubeProgress(position: TimeInterval, duration: TimeInterval) {
-        guard nowPlaying.track?.source == .youtube else { return }
-        nowPlaying.position = position
-        nowPlaying.duration = duration
+        guard let t = nowPlaying.track, !t.isLocalAudioFile else { return }
+        var n = nowPlaying
+        n.position = max(position, 0)
+        n.duration = max(duration, 0)
+        setNowPlaying(n)
     }
 
-    /// App left the foreground or locked. YouTube must not keep playing as background audio, so it is paused.
+    /// Audio-focus ducking for native legacy files. The WebView player controls its own volume.
+    func setDucked(_ duck: Bool) {
+        ducked = duck
+        engine.setVolume(duck ? 0.25 : 1.0)
+    }
+
+    /// App left the foreground or locked. YouTube Music pauses only when Play in background is off;
+    /// legacy local audio continues under the background-audio capability. Returns true when playback was paused.
     @discardableResult
     func onAppBackgrounded() -> Bool {
-        if Policy.youtubePauseInBackground, nowPlaying.track?.source == .youtube, nowPlaying.isPlaying {
-            nowPlaying.isPlaying = false
-            return true
-        }
-        return false
+        guard let t = nowPlaying.track, !t.isLocalAudioFile,
+              !settings.playInBackground, Policy.youtubePauseInBackground, nowPlaying.isPlaying else { return false }
+        var n = nowPlaying
+        n.isPlaying = false
+        setNowPlaying(n)
+        return true
     }
 
-    // MARK: Offline
+    // MARK: Saved library
 
     func saveForOffline(_ track: Track) async {
-        if let refusal = Policy.offlineRefusal(track) { notice = refusal; return }
+        guard settings.saveForOffline else { notice = Policy.saveOfflineOff; return }
+        if !Policy.canSaveToLibrary(track) { notice = Policy.youtubeNotice; return }
         do {
             let saved = try await offline.save(track)
-            if nowPlaying.track?.key == saved.key { nowPlaying.track = saved }
-            notice = "Saved for offline: " + saved.title + " — " + Policy.jamendoBadge
+            notice = "Saved in library (not downloadable): " + saved.title
+            EcoNotify.status(title: "Saved to library", body: "Saved in library (not downloadable).")
         } catch {
-            notice = "Save for Offline failed: " + error.localizedDescription
+            reporter?.report(
+                severity: "error", category: "runtime", code: "LIBRARY_SAVE_FAILED",
+                message: "Could not save an item to the library (\(type(of: error))).",
+                screen: "saved", operation: "save"
+            )
+            notice = "Could not save to library. Try again."
+            EcoNotify.status(title: "Could not save to library", body: "A problem was saved to the issue queue.")
         }
     }
 

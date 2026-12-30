@@ -7,22 +7,56 @@ enum UnlockResult: Equatable {
     case lockedOut(secondsLeft: Int)
 }
 
-/// Launch / "Lock App" code gate, same as SourceBots, Great Source and Sevz: the 0110 code ships only as
-/// SHA-256(salt + code). 5 wrong tries = 30 s wait.
+/// Persistence boundary for failed attempts and the lockout deadline.
+protocol LockStateStore: AnyObject {
+    var fails: Int { get set }
+    var lockUntil: TimeInterval { get set }
+    var lockoutLevel: Int { get set }
+}
+
+final class InMemoryLockStateStore: LockStateStore {
+    var fails = 0
+    var lockUntil: TimeInterval = 0
+    var lockoutLevel = 0
+}
+
+final class UserDefaultsLockStateStore: LockStateStore {
+    private let defaults: UserDefaults
+    private let prefix = "source_music_lock."
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    var fails: Int {
+        get { defaults.integer(forKey: prefix + "fails") }
+        set { defaults.set(newValue, forKey: prefix + "fails") }
+    }
+    var lockUntil: TimeInterval {
+        get { defaults.double(forKey: prefix + "lock_until") }
+        set { defaults.set(newValue, forKey: prefix + "lock_until") }
+    }
+    var lockoutLevel: Int {
+        get { defaults.integer(forKey: prefix + "lockout_level") }
+        set { defaults.set(newValue, forKey: prefix + "lockout_level") }
+    }
+}
+
+/// Launch / "Lock App" code gate. Only SHA-256(salt + code) ships. Failed attempts and the lockout
+/// deadline survive process death and reboot; lockout grows 30s, 60s, 120s ... capped at 15 minutes.
+/// The app always starts locked. Saved music is never touched by this gate.
 final class LockGate {
     static let codeLength = 4
     static let maxTries = 5
     static let lockoutSeconds: TimeInterval = 30
+    static let maxLockoutSeconds: TimeInterval = 900
     static let salt = "sm-lock-v1-4b8e21d0"
     static let hash = "5b919ae048ed03b1e24dafc6dd8bc6c5578c7e56fed7357df3b442c124434676"
 
     private(set) var isLocked = true
-    private var fails = 0
-    private var lockUntil = Date.distantPast
     private let clock: () -> Date
+    private let store: LockStateStore
 
-    init(clock: @escaping () -> Date = { Date() }) {
+    init(clock: @escaping () -> Date = { Date() }, store: LockStateStore = InMemoryLockStateStore()) {
         self.clock = clock
+        self.store = store
     }
 
     static func sha256(_ salt: String, _ code: String) -> String {
@@ -37,23 +71,40 @@ final class LockGate {
         return diff == 0
     }
 
+    /// 30s, 60s, 120s, 240s, 480s, then capped at 900s.
+    static func lockoutWait(level: Int) -> TimeInterval {
+        let shift = min(max(level - 1, 0), 5)
+        return min(lockoutSeconds * pow(2, Double(shift)), maxLockoutSeconds)
+    }
+
+    func lockoutSecondsLeft(now: Date? = nil) -> Int {
+        let t = (now ?? clock()).timeIntervalSince1970
+        return t < store.lockUntil ? Int(ceil(store.lockUntil - t)) : 0
+    }
+
     func lock() { isLocked = true }
 
     func submit(_ code: String) -> UnlockResult {
         let now = clock()
-        if now < lockUntil { return .lockedOut(secondsLeft: Int(ceil(lockUntil.timeIntervalSince(now)))) }
+        let t = now.timeIntervalSince1970
+        if t < store.lockUntil { return .lockedOut(secondsLeft: Int(ceil(store.lockUntil - t))) }
         if Self.check(code) {
-            fails = 0
-            lockUntil = .distantPast
+            store.fails = 0
+            store.lockUntil = 0
+            store.lockoutLevel = 0
             isLocked = false
             return .unlocked
         }
-        fails += 1
+        let fails = store.fails + 1
         if fails >= Self.maxTries {
-            fails = 0
-            lockUntil = now.addingTimeInterval(Self.lockoutSeconds)
-            return .lockedOut(secondsLeft: Int(Self.lockoutSeconds))
+            let level = store.lockoutLevel + 1
+            let wait = Self.lockoutWait(level: level)
+            store.fails = 0
+            store.lockoutLevel = level
+            store.lockUntil = t + wait
+            return .lockedOut(secondsLeft: Int(wait))
         }
+        store.fails = fails
         return .wrong(triesLeft: Self.maxTries - fails)
     }
 }

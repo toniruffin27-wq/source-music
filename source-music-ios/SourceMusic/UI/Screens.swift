@@ -21,6 +21,8 @@ struct NowPlayingView: View {
                 } else {
                     Text("Nothing playing yet").font(.system(size: 20)).foregroundColor(Sm.text)
                         .accessibilityIdentifier("now_title")
+                    Text(Policy.youtubeEmpty).font(.system(size: 13)).foregroundColor(Sm.textSoft)
+                        .multilineTextAlignment(.center)
                     Button("Search music", action: onSearch).buttonStyle(PillButtonStyle())
                         .accessibilityIdentifier("go_search")
                 }
@@ -34,7 +36,7 @@ struct NowPlayingView: View {
         ZStack {
             RoundedRectangle(cornerRadius: Sm.cardRadius).fill(Sm.panel)
             if let t = controller.nowPlaying.track {
-                if t.source == .youtube {
+                if !t.isLocalAudioFile {
                     YouTubeFrame(host: host, size: Policy.youtubePlayerPt)
                 } else if let art = t.artworkURL, let url = URL(string: art) {
                     AsyncImage(url: url) { image in
@@ -96,14 +98,15 @@ struct NowPlayingView: View {
                 .accessibilityLabel("Next")
                 .accessibilityIdentifier("next")
         }
-        let canSave = track.canSaveOffline && !saved
-        Button(saved ? "Saved for Offline ✓" : "Save for Offline") {
+        let saveOn = controller.settings.saveForOffline
+        let canSave = saveOn && track.canSaveToLibrary && !saved
+        Button(saved ? Policy.savedInLibrary + " ✓" : Policy.saveForOffline) {
             Task { await controller.saveForOffline(track) }
         }
         .buttonStyle(PillButtonStyle(enabled: canSave))
         .disabled(!canSave)
         .accessibilityIdentifier("save_offline")
-        Text(Policy.note(for: track, saved: saved))
+        Text(saveOn ? Policy.note(for: track, saved: saved) : Policy.saveOfflineOff)
             .font(.system(size: 13))
             .foregroundColor(Sm.icon)
             .multilineTextAlignment(.center)
@@ -144,8 +147,8 @@ struct TrackRow: View {
 
     private var tags: String {
         var t = [track.source.shortLabel]
-        if track.isDemo { t.append("Demo/Preview") }
-        if saved || track.localPath != nil { t.append("Offline") } else if track.canSaveOffline { t.append("Offline-eligible") }
+        if saved { t.append("Saved in library") }
+        if track.localPath != nil { t.append("Offline file") }
         return t.joined(separator: " · ")
     }
 }
@@ -160,7 +163,7 @@ struct SearchView: View {
         let state = controller.search
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                TextField("Search " + controller.activeBrowseSource.shortLabel, text: $query)
+                TextField("Search YouTube Music or paste a link", text: $query)
                     .textInputAutocapitalization(.never)
                     .submitLabel(.search)
                     .onSubmit { Task { await controller.runSearch(query) } }
@@ -198,7 +201,7 @@ struct SearchView: View {
         }
         .padding(.horizontal, 16)
         .onAppear { query = controller.search.query }
-        .task(id: controller.activeBrowseSource) {
+        .task {
             let s = controller.search
             if s.results.isEmpty && !s.loading && s.query.isEmpty { await controller.runSearch(query) }
         }
@@ -212,12 +215,12 @@ struct OfflineView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(Policy.jamendoBadge).font(.system(size: 15, weight: .medium)).foregroundColor(Sm.icon)
+            Text(Policy.youtubeEmpty).font(.system(size: 15, weight: .medium)).foregroundColor(Sm.icon)
                 .accessibilityIdentifier("offline_badge")
-            Text("Jamendo tracks whose artists allow downloads, stored with iOS Data Protection in this app. YouTube and SoundCloud never download.")
+            Text("Saved items are library bookmarks because YouTube Music controls downloads. Legacy offline files stay playable; nothing is faked as a download.")
                 .font(.system(size: 13)).foregroundColor(Sm.textSoft)
             if offline.tracks.isEmpty {
-                Text("No offline tracks yet. Switch to Jamendo, play a track, then tap Save for Offline.")
+                Text("No saved items yet. Play a YouTube Music track, then tap Save for Offline.")
                     .foregroundColor(Sm.text)
                     .accessibilityIdentifier("offline_empty")
             }
@@ -253,7 +256,7 @@ struct QueueView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Up next").font(.system(size: 15, weight: .medium)).foregroundColor(Sm.text)
             if now.queue.isEmpty {
-                Text("The queue is empty. Play something from Search or the Offline Library.")
+                Text("The queue is empty. Play something from Search or the Saved library.")
                     .font(.system(size: 13)).foregroundColor(Sm.textSoft)
             }
             ScrollView {
@@ -273,30 +276,47 @@ struct QueueView: View {
 
 struct SettingsView: View {
     let keys: APIKeyStore
+    let settings: PlaybackSettings
+    let issueReporter: EcoIssueReporter?
     @EnvironmentObject var controller: MusicController
     @State private var yt = ""
-    @State private var sc = ""
-    @State private var jm = ""
+    @State private var gh = ""
 
     var body: some View {
+        let s = settings
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                field("YouTube Data API key", $yt, "key_youtube")
-                note("Free Google Cloud quota: 10,000 units/day (a search costs 100). " + Policy.youtubeNotice)
-                field("SoundCloud OAuth access token", $sc, "key_soundcloud")
-                note(Policy.soundcloudNotice)
-                field("Jamendo client_id", $jm, "key_jamendo")
-                note("Free non-commercial key from the Jamendo developer portal. " + Policy.jamendoBadge)
-                Button("Save keys") {
+                Text("YOUTUBE MUSIC").font(.system(size: 12)).kerning(1).foregroundColor(Sm.textSoft)
+                field("YouTube Data API key (optional search)", $yt, "key_youtube")
+                note("A free Google Cloud key enables in-app search (10,000 units/day; a search costs 100). Playback uses the official embedded YouTube IFrame Player. " + Policy.youtubeNotice)
+                Text("PLAYBACK & OFFLINE").font(.system(size: 12)).kerning(1).foregroundColor(Sm.textSoft).padding(.top, 6)
+                Toggle("Play in background", isOn: Binding(
+                    get: { s.playInBackground },
+                    set: { s.playInBackground = $0 }
+                ))
+                .tint(Sm.gold)
+                .accessibilityIdentifier("setting_play_background")
+                note("Keep audio playing when you leave the app or lock the screen. YouTube may still pause playback.")
+                Toggle("Save for offline", isOn: Binding(
+                    get: { s.saveForOffline },
+                    set: { s.saveForOffline = $0 }
+                ))
+                .tint(Sm.gold)
+                .accessibilityIdentifier("setting_save_offline")
+                note("Save songs to the offline library. YouTube Music controls downloads, so YouTube tracks stay as library items; old offline files stay playable.")
+                Text("ECOSYSTEM").font(.system(size: 12)).kerning(1).foregroundColor(Sm.textSoft).padding(.top, 6)
+                field("GitHub PAT (optional, issue reporting)", $gh, "key_github")
+                note("Fine-grained PAT for toniruffin27-wq with Issues read/write on Source-Hub only. Stored in Keychain; never logged. Without a PAT, issues stay queued on this device and warn once.")
+                Button("Save & send queued issues") {
                     keys.youTubeAPIKey = yt
-                    keys.soundCloudToken = sc
-                    keys.jamendoClientId = jm
-                    controller.notice = "Keys saved (Keychain, this device only)."
+                    keys.githubPat = gh
+                    Task { await issueReporter?.flush() }
+                    controller.notice = "Saved. Queued issues will send when a PAT and network are available."
                 }
                 .buttonStyle(PillButtonStyle())
                 .accessibilityIdentifier("save_keys")
                 .padding(.top, 6)
-                note("Keys are stored in the iOS Keychain and only sent to their own API. Blank keys use labelled Demo/Preview tracks.")
+                note("Keys are stored in the iOS Keychain and sent only to their own HTTPS service. Source Music is YouTube Music only.")
                 Text("Source Music " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") + " · UNTESTED on a device")
                     .font(.system(size: 12)).foregroundColor(Sm.icon)
             }
@@ -304,8 +324,7 @@ struct SettingsView: View {
         }
         .onAppear {
             yt = keys.youTubeAPIKey
-            sc = keys.soundCloudToken
-            jm = keys.jamendoClientId
+            gh = keys.githubPat
         }
     }
 

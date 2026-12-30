@@ -26,9 +26,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit + Compose round-trip tests (Robolectric), assembleDebug, assembleRelease (R8)
         env:
-          # Default keys baked into BuildConfig (blank when the secrets are unset). Never echoed.
+          # Optional default YouTube search key baked into BuildConfig (blank when unset). Never echoed.
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
-          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug assembleRelease
       - name: Test counts
         if: always()
@@ -143,7 +142,6 @@ jobs:
         working-directory: source-music-android
         env:
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
-          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         run: |
           echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.jks
           cat > keystore.properties <<EOF

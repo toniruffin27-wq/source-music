@@ -24,9 +24,8 @@ jobs:
       - name: Inject default API keys (git-ignored Secrets.xcconfig; blank when unset)
         env:
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
-          JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
         run: |
-          printf 'YOUTUBE_DATA_API_KEY = %s\nJAMENDO_CLIENT_ID = %s\n' "$YOUTUBE_DATA_API_KEY" "$JAMENDO_CLIENT_ID" > Config/Secrets.xcconfig
+          printf 'YOUTUBE_DATA_API_KEY = %s\n' "$YOUTUBE_DATA_API_KEY" > Config/Secrets.xcconfig
           echo "Secrets.xcconfig written (values not printed)"
       - name: Generate SourceMusic.xcodeproj
         run: xcodegen generate
@@ -82,7 +81,6 @@ jobs:
       ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
       ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
       YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
-      JAMENDO_CLIENT_ID: ${{ secrets.JAMENDO_CLIENT_ID }}
     defaults:
       run:
         working-directory: source-music-ios
@@ -116,7 +114,7 @@ jobs:
         if: steps.gate.outputs.enabled == 'true'
         run: |
           brew install xcodegen
-          printf 'SOURCE_MUSIC_TEAM_ID = %s\nYOUTUBE_DATA_API_KEY = %s\nJAMENDO_CLIENT_ID = %s\n' "$APPLE_TEAM_ID" "$YOUTUBE_DATA_API_KEY" "$JAMENDO_CLIENT_ID" > Config/Secrets.xcconfig
+          printf 'SOURCE_MUSIC_TEAM_ID = %s\nYOUTUBE_DATA_API_KEY = %s\n' "$APPLE_TEAM_ID" "$YOUTUBE_DATA_API_KEY" > Config/Secrets.xcconfig
           xcodegen generate
           KEY=~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
           xcodebuild archive -project SourceMusic.xcodeproj -scheme SourceMusic -configuration Release \

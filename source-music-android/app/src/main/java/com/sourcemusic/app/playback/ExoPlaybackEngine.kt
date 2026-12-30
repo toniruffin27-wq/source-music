@@ -7,6 +7,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -14,7 +15,8 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Media3 ExoPlayer engine. All player calls are marshalled to the main looper. */
+/** Media3 ExoPlayer engine for legacy local files. All player calls are marshalled to the main looper. */
+@androidx.annotation.OptIn(UnstableApi::class)
 class ExoPlaybackEngine(context: Context) : PlaybackEngine {
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
@@ -61,6 +63,7 @@ class ExoPlaybackEngine(context: Context) : PlaybackEngine {
     override fun pause() = onMain { player.pause(); publish() }
     override fun resume() = onMain { player.play(); publish() }
     override fun seekTo(positionMs: Long) = onMain { player.seekTo(positionMs); publish() }
+    override fun setVolume(volume: Float) = onMain { player.volume = volume.coerceIn(0f, 1f) }
     override fun stop() = onMain { player.stop(); player.clearMediaItems(); publish() }
 
     private fun publish() {

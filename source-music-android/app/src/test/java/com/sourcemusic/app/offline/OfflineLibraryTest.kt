@@ -1,12 +1,11 @@
 package com.sourcemusic.app.offline
 
 import com.sourcemusic.app.TestFixtures
-import com.sourcemusic.app.data.DemoCatalog
-import com.sourcemusic.app.model.MusicSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -15,30 +14,50 @@ import java.io.File
 class OfflineLibraryTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    @Test fun savesDownloadableJamendoAndSurvivesRestart() {
+    @Test fun savesMetadataOnlyAndSurvivesRestart() {
         val dir = tmp.newFolder()
-        val lib = OfflineLibrary(dir, TestFixtures.fakeDownloader)
-        val saved = lib.save(DemoCatalog.tracks(MusicSource.JAMENDO)[0])
-        val f = File(saved.localPath!!)
-        assertTrue(f.exists() && f.length() == 2048L)
-        assertTrue(f.canonicalPath.startsWith(dir.canonicalPath))
-        val reopened = OfflineLibrary(dir, TestFixtures.fakeDownloader)
+        val lib = OfflineLibrary(dir)
+        val saved = lib.save(TestFixtures.tracks[0])
+        assertNull("new saves must not claim a downloaded file", saved.localPath)
+        assertFalse(dir.walkTopDown().any { it.isFile && it.extension == "mp3" })
+        assertEquals(1, lib.tracks.value.size)
+
+        val reopened = OfflineLibrary(dir)
         assertEquals(1, reopened.tracks.value.size)
+        assertEquals(saved.key, reopened.tracks.value[0].key)
         reopened.remove(saved)
-        assertFalse(f.exists())
         assertTrue(reopened.tracks.value.isEmpty())
     }
 
-    @Test fun refusesYouTubeSoundCloudAndNotAllowedJamendo() {
-        val lib = OfflineLibrary(tmp.newFolder(), TestFixtures.fakeDownloader)
-        val refused = listOf(
-            DemoCatalog.tracks(MusicSource.YOUTUBE)[0],
-            DemoCatalog.tracks(MusicSource.SOUNDCLOUD)[0],
-            DemoCatalog.tracks(MusicSource.JAMENDO)[1],
-        )
-        for (t in refused) {
-            try { lib.save(t); fail("should refuse " + t.key) } catch (e: IllegalArgumentException) { /* expected */ }
-        }
+    @Test fun duplicateSaveIsDeduplicated() {
+        val lib = OfflineLibrary(tmp.newFolder())
+        lib.save(TestFixtures.tracks[0])
+        lib.save(TestFixtures.tracks[0])
+        assertEquals(1, lib.tracks.value.size)
+    }
+
+    @Test fun preservesLegacyOfflineFileAndRemovesItOnExplicitRemove() {
+        val dir = tmp.newFolder()
+        val audio = TestFixtures.writeLegacyLibrary(dir, "legacy1")
+        val lib = OfflineLibrary(dir)
+        val legacy = lib.tracks.value.single()
+        assertEquals("legacy1", legacy.id)
+        assertEquals(audio.absolutePath, legacy.localPath)
+        assertTrue(legacy.isLocalAudioFile)
+        assertTrue(legacy.canSaveToLibrary)
+
+        lib.remove(legacy)
+        assertFalse(audio.exists())
         assertTrue(lib.tracks.value.isEmpty())
+    }
+
+    @Test fun missingLegacyFileKeepsLibraryBookmarkWithoutClaimingOffline() {
+        val dir = tmp.newFolder()
+        val audio = TestFixtures.writeLegacyLibrary(dir, "legacy2")
+        assertTrue(audio.delete())
+        val lib = OfflineLibrary(dir)
+        val bookmark = lib.tracks.value.single()
+        assertNull(bookmark.localPath)
+        assertNotNull(bookmark.title)
     }
 }

@@ -5,27 +5,28 @@ final class AppContainer {
     let keys: APIKeyStore
     let controller: MusicController
     let lockGate: LockGate
+    let issueReporter: EcoIssueReporter
+    let settings: PlaybackSettings
     let youTube: YouTubeHost?
 
-    init(keys: APIKeyStore, controller: MusicController, lockGate: LockGate, embedYouTube: Bool) {
+    init(keys: APIKeyStore, controller: MusicController, lockGate: LockGate, issueReporter: EcoIssueReporter,
+         settings: PlaybackSettings = InMemoryPlaybackSettings(), embedYouTube: Bool) {
         self.keys = keys
         self.controller = controller
         self.lockGate = lockGate
+        self.issueReporter = issueReporter
+        self.settings = settings
         self.youTube = embedYouTube ? YouTubeHost(controller: controller) : nil
     }
 
-    /// Build-time default keys (injected by CI from repository secrets; blank in source control).
-    /// A key Kate enters in API Keys & Settings always wins over the default.
+    /// Build-time default key for YouTube search (injected by CI; blank in source control).
     struct DefaultKeys: Sendable {
         var youTube = ""
-        var jamendo = ""
 
         static func fromInfoPlist() -> DefaultKeys {
-            func value(_ k: String) -> String {
-                let v = (Bundle.main.object(forInfoDictionaryKey: k) as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                return v.hasPrefix("$(") ? "" : v
-            }
-            return DefaultKeys(youTube: value("DefaultYouTubeAPIKey"), jamendo: value("DefaultJamendoClientID"))
+            let v = (Bundle.main.object(forInfoDictionaryKey: "DefaultYouTubeAPIKey") as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return DefaultKeys(youTube: v.hasPrefix("$(") ? "" : v)
         }
     }
 
@@ -35,27 +36,70 @@ final class AppContainer {
         }
         return [
             .youtube: YouTubeDataAPIClient(http: http, apiKey: { pick(keys.youTubeAPIKey, defaults.youTube) }),
-            .soundcloud: SoundCloudAPIClient(http: http, token: { keys.soundCloudToken }),
-            .jamendo: JamendoAPIClient(http: http, clientId: { pick(keys.jamendoClientId, defaults.jamendo) }),
         ]
     }
 
-    /// -uiTesting: in-memory keys (labelled Demo/Preview tracks), a fresh offline folder, and a same-size
-    /// placeholder instead of the networked YouTube web player.
+    /// -uiTesting: in-memory keys, a fresh library folder, a local fixture catalog, a same-size
+    /// placeholder instead of the networked YouTube web player, and an in-memory lock.
     static func live() -> AppContainer {
         let uiTesting = ProcessInfo.processInfo.arguments.contains("-uiTesting")
         let keys: APIKeyStore = uiTesting ? InMemoryAPIKeyStore() : KeychainAPIKeyStore()
+        let settings: PlaybackSettings = uiTesting ? InMemoryPlaybackSettings() : UserDefaultsPlaybackSettings()
         let fm = FileManager.default
         let dir: URL
+        let support: URL
         if uiTesting {
             dir = fm.temporaryDirectory.appendingPathComponent("offline-" + UUID().uuidString)
+            support = fm.temporaryDirectory.appendingPathComponent("ecosystem-" + UUID().uuidString)
         } else {
-            let support = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+            let base = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
                 ?? fm.temporaryDirectory
-            dir = support.appendingPathComponent("Offline")
+            // Keep the original folder name so existing saved/offline items survive the upgrade.
+            dir = base.appendingPathComponent("Offline")
+            support = base
         }
-        let offline = OfflineLibrary(dir: dir, downloader: LiveDownloader())
-        let controller = MusicController(catalogs: catalogs(http: URLSessionGetter(), keys: keys, defaults: uiTesting ? DefaultKeys() : DefaultKeys.fromInfoPlist()), engine: AVPlaybackEngine(), offline: offline)
-        return AppContainer(keys: keys, controller: controller, lockGate: LockGate(), embedYouTube: !uiTesting)
+        let offline = OfflineLibrary(dir: dir)
+        let defaults: DefaultKeys = uiTesting ? DefaultKeys() : DefaultKeys.fromInfoPlist()
+        let catalogs: [MusicSource: MusicCatalog] = uiTesting
+            ? [.youtube: UITestCatalog()]
+            : Self.catalogs(http: URLSessionGetter(), keys: keys, defaults: defaults)
+        let reporter = EcoIssueReporter(
+            outbox: EcoIssueOutbox(fileURL: support.appendingPathComponent("ecosystem/issues.json")),
+            pat: { keys.githubPat },
+            onWarning: { _ in
+                EcoNotify.status(
+                    title: "Source Music issue queued",
+                    body: "A problem was saved on this device. It will be sent when GitHub is available."
+                )
+            },
+            appVersion: (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? ""
+        )
+        if !uiTesting { EcoNotify.requestAuthorization() }
+        let controller = MusicController(catalogs: catalogs, engine: AVPlaybackEngine(), offline: offline,
+                                        reporter: reporter, settings: settings)
+        let center = SystemNowPlayingCenter(controller: controller)
+        controller.nowPlayingPublisher = center
+        let lock = uiTesting ? LockGate() : LockGate(store: UserDefaultsLockStateStore())
+        return AppContainer(keys: keys, controller: controller, lockGate: lock, issueReporter: reporter,
+                            settings: settings, embedYouTube: !uiTesting)
+    }
+}
+
+/// Test-only catalog for -uiTesting. Never used in normal app runs.
+private struct UITestCatalog: MusicCatalog {
+    var source: MusicSource { .youtube }
+
+    func search(_ query: String) async throws -> SearchResult {
+        let all = [
+            Track(id: "fixture-yt-1", source: .youtube, title: "Golden Hour", artist: "Kate Radio",
+                  durationSec: 180, youtubeVideoId: "jfKfPfyJRdk"),
+            Track(id: "fixture-yt-2", source: .youtube, title: "Peach Sky", artist: "Kate Radio",
+                  durationSec: 200, youtubeVideoId: "jfKfPfyJRdk"),
+        ]
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let found = q.isEmpty ? all : all.filter {
+            $0.title.localizedCaseInsensitiveContains(q) || $0.artist.localizedCaseInsensitiveContains(q)
+        }
+        return SearchResult(tracks: found)
     }
 }

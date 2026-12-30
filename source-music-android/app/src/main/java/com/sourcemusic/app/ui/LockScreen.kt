@@ -49,6 +49,10 @@ fun LockScreen(gate: LockGate, onUnlocked: () -> Unit) {
     var status by remember { mutableStateOf("") }
     var shakeKey by remember { mutableIntStateOf(0) }
     val shake = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        val wait = gate.lockoutSecondsLeft()
+        if (wait > 0) status = "Too many wrong tries. Wait " + wait + " seconds."
+    }
     LaunchedEffect(shakeKey) {
         if (shakeKey > 0) {
             for (x in listOf(18f, -18f, 12f, -12f, 6f, 0f)) shake.animateTo(x, tween(45))

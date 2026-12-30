@@ -9,7 +9,7 @@ struct EngineState: Equatable {
     var endedCount = 0
 }
 
-/// Native audio (SoundCloud / Jamendo / offline files). YouTube never goes through here.
+/// Native audio for legacy offline files. YouTube Music plays in the visible official IFrame Player.
 @MainActor
 protocol PlaybackEngine: AnyObject {
     var state: EngineState { get }
@@ -18,7 +18,12 @@ protocol PlaybackEngine: AnyObject {
     func pause()
     func resume()
     func seek(to seconds: TimeInterval)
+    func setVolume(_ volume: Float)
     func stop()
+}
+
+extension PlaybackEngine {
+    func setVolume(_ volume: Float) {}
 }
 
 @MainActor
@@ -47,6 +52,7 @@ final class AVPlaybackEngine: PlaybackEngine {
             Task { @MainActor in self?.itemEnded() }
         }
         player.replaceCurrentItem(with: item)
+        player.volume = 1
         player.play()
         publish()
     }
@@ -64,6 +70,7 @@ final class AVPlaybackEngine: PlaybackEngine {
         player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600))
         publish()
     }
+    func setVolume(_ volume: Float) { player.volume = max(0, min(1, volume)) }
     func stop() {
         player.pause()
         player.replaceCurrentItem(with: nil)

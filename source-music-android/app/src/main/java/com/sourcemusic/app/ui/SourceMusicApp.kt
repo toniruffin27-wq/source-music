@@ -2,7 +2,6 @@ package com.sourcemusic.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +38,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -77,7 +78,6 @@ import coil.compose.AsyncImage
 import com.sourcemusic.app.AppContainer
 import com.sourcemusic.app.BuildConfig
 import com.sourcemusic.app.compliance.Policy
-import com.sourcemusic.app.model.MusicSource
 import com.sourcemusic.app.model.Track
 import com.sourcemusic.app.player.MusicController
 import com.sourcemusic.app.player.NowPlayingState
@@ -89,9 +89,9 @@ import kotlinx.coroutines.launch
 enum class Screen(val label: String) {
     NOW_PLAYING("Now Playing"),
     SEARCH("Search"),
-    OFFLINE("Offline Library"),
+    OFFLINE("Saved / Offline"),
     QUEUE("Playlists / Queue"),
-    SETTINGS("API Keys & Settings"),
+    SETTINGS("Settings & Ecosystem"),
 }
 
 /**
@@ -110,7 +110,7 @@ fun SourceMusicApp(container: AppContainer, embedYouTube: Boolean = true) {
         DisposableEffect(lifecycleOwner) {
             val obs = LifecycleEventObserver { _, e ->
                 when (e) {
-                    Lifecycle.Event.ON_PAUSE -> { controller.onAppBackgrounded(); host?.onBackground() }
+                    Lifecycle.Event.ON_PAUSE -> { if (controller.onAppBackgrounded()) host?.onBackground() }
                     Lifecycle.Event.ON_RESUME -> host?.onForeground()
                     else -> Unit
                 }
@@ -121,7 +121,7 @@ fun SourceMusicApp(container: AppContainer, embedYouTube: Boolean = true) {
 
         val now by controller.nowPlaying.collectAsState()
         val seek by controller.youTubeSeek.collectAsState()
-        val videoId = now.track?.takeIf { it.source == MusicSource.YOUTUBE }?.youtubeVideoId
+        val videoId = now.track?.takeIf { !it.isLocalAudioFile }?.youtubeVideoId
         if (host != null) {
             LaunchedEffect(videoId) { if (videoId != null) host.load(videoId) else host.clear() }
             LaunchedEffect(videoId, now.isPlaying) { if (videoId != null) host.setPlaying(now.isPlaying) }
@@ -132,7 +132,7 @@ fun SourceMusicApp(container: AppContainer, embedYouTube: Boolean = true) {
             LockScreen(container.lockGate) { locked = false }
         } else {
             MainShell(container, host) {
-                controller.onAppBackgrounded() // the player is hidden behind the lock, so YouTube pauses
+                if (controller.onAppBackgrounded()) host?.onBackground()
                 container.lockGate.lock()
                 locked = true
             }
@@ -146,7 +146,6 @@ private fun MainShell(container: AppContainer, host: YouTubeHost?, onLock: () ->
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var screen by rememberSaveable { mutableStateOf(Screen.NOW_PLAYING) }
-    val browse by controller.activeBrowseSource.collectAsState()
     val now by controller.nowPlaying.collectAsState()
     val notice by controller.notice.collectAsState()
     val snackbar = remember { SnackbarHostState() }
@@ -160,9 +159,7 @@ private fun MainShell(container: AppContainer, host: YouTubeHost?, onLock: () ->
         drawerState = drawerState,
         drawerContent = {
             Sidebar(
-                active = browse,
                 screen = screen,
-                onSource = { controller.selectBrowseSource(it); scope.launch { drawerState.close() } },
                 onScreen = { screen = it; scope.launch { drawerState.close() } },
                 onLock = { scope.launch { drawerState.close() }; onLock() },
             )
@@ -171,8 +168,7 @@ private fun MainShell(container: AppContainer, host: YouTubeHost?, onLock: () ->
         Box(Modifier.fillMaxSize().background(Sm.sky)) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 TopBar(screen.label) { scope.launch { drawerState.open() } }
-                SourceChips(browse) { controller.selectBrowseSource(it) }
-                val yt = now.track?.takeIf { it.source == MusicSource.YOUTUBE }
+                val yt = now.track?.takeIf { !it.isLocalAudioFile && it.youtubeVideoId != null }
                 if (yt != null && screen != Screen.NOW_PLAYING) PinnedYouTube(yt, now, host, controller)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (screen) {
@@ -238,38 +234,8 @@ private fun TopBar(title: String, onMenu: () -> Unit) {
 }
 
 @Composable
-private fun SourceChips(active: MusicSource, onPick: (MusicSource) -> Unit) {
-    Column(Modifier.padding(horizontal = 16.dp)) {
-        Text(
-            "Active source: " + active.label + if (active == MusicSource.DEFAULT) " (Default)" else "",
-            color = Sm.Text, fontSize = 13.sp, modifier = Modifier.testTag("active_source"),
-        )
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            MusicSource.entries.forEach { s ->
-                val on = s == active
-                Box(
-                    Modifier
-                        .clip(Sm.Pill)
-                        .background(if (on) Sm.goldFill else androidx.compose.ui.graphics.SolidColor(Sm.Wash))
-                        .goldTrim(Sm.Pill, if (on) 2f else 1.25f)
-                        .clickable { onPick(s) }
-                        .testTag("chip_" + s.name)
-                        .semantics { contentDescription = s.label + if (on) ", selected" else "" }
-                        .padding(horizontal = 16.dp, vertical = 9.dp),
-                ) {
-                    Text(s.shortLabel + if (on) " ✓" else "", color = Sm.Text, fontSize = 14.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SourceBadge(track: Track) {
-    val text = track.source.label + (if (track.isDemo) " · Demo/Preview" else "") + (if (track.localPath != null) " · Offline" else "")
+    val text = track.source.label + (if (track.localPath != null) " · Legacy offline file" else " · Official player")
     Box(Modifier.clip(Sm.Pill).background(Sm.Wash).goldTrim(Sm.Pill, 1f).padding(horizontal = 12.dp, vertical = 5.dp).testTag("source_badge")) {
         Text(text, color = Sm.Icon, fontSize = 12.sp)
     }
@@ -316,7 +282,7 @@ private fun fmt(ms: Long): String {
 // ---------------------------------------------------------------- sidebar
 
 @Composable
-private fun Sidebar(active: MusicSource, screen: Screen, onSource: (MusicSource) -> Unit, onScreen: (Screen) -> Unit, onLock: () -> Unit) {
+private fun Sidebar(screen: Screen, onScreen: (Screen) -> Unit, onLock: () -> Unit) {
     ModalDrawerSheet(
         drawerContainerColor = Sm.Panel,
         drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
@@ -324,19 +290,12 @@ private fun Sidebar(active: MusicSource, screen: Screen, onSource: (MusicSource)
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Source Music", color = Sm.Icon, fontSize = 24.sp, fontWeight = FontWeight.Light)
+            Text("YouTube Music only", color = Sm.TextSoft, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(14.dp))
-            Text("ACTIVE SOURCE", color = Sm.TextSoft, fontSize = 12.sp, letterSpacing = 1.sp)
-            MusicSource.entries.forEach { s ->
-                SidebarRow(
-                    s.label + if (s == MusicSource.DEFAULT) " [Default]" else "",
-                    selected = s == active, tag = "sidebar_source_" + s.name,
-                ) { onSource(s) }
-            }
-            Spacer(Modifier.height(12.dp))
             Text("LIBRARY", color = Sm.TextSoft, fontSize = 12.sp, letterSpacing = 1.sp)
             Screen.entries.forEach { sc -> SidebarRow(sc.label, selected = sc == screen, tag = "nav_" + sc.name) { onScreen(sc) } }
             Spacer(Modifier.height(12.dp))
-            SidebarRow("Lock App (0110)", selected = false, tag = "nav_LOCK", icon = Icons.Filled.Lock, onClick = onLock)
+            SidebarRow("Lock App", selected = false, tag = "nav_LOCK", icon = Icons.Filled.Lock, onClick = onLock)
         }
     }
 }
@@ -372,7 +331,12 @@ private fun NowPlayingScreen(controller: MusicController, host: YouTubeHost?, on
         ) {
             when {
                 track == null -> Text("♪", color = Sm.Gold, fontSize = 96.sp)
-                track.source == MusicSource.YOUTUBE -> YouTubeFrame(host, Policy.YOUTUBE_PLAYER_DP)
+                track.isLocalAudioFile && track.artworkUrl != null -> AsyncImage(
+                    model = track.artworkUrl, contentDescription = "Album art",
+                    contentScale = ContentScale.Crop, modifier = Modifier.size(264.dp).clip(RoundedCornerShape(22.dp)),
+                )
+                track.isLocalAudioFile -> Text("♪", color = Sm.Gold, fontSize = 96.sp)
+                track.youtubeVideoId != null -> YouTubeFrame(host, Policy.YOUTUBE_PLAYER_DP)
                 track.artworkUrl != null -> AsyncImage(
                     model = track.artworkUrl, contentDescription = "Album art",
                     contentScale = ContentScale.Crop, modifier = Modifier.size(264.dp).clip(RoundedCornerShape(22.dp)),
@@ -383,6 +347,8 @@ private fun NowPlayingScreen(controller: MusicController, host: YouTubeHost?, on
         Spacer(Modifier.height(16.dp))
         if (track == null) {
             Text("Nothing playing yet", color = Sm.Text, fontSize = 20.sp, modifier = Modifier.testTag("now_title"))
+            Spacer(Modifier.height(8.dp))
+            Text(Policy.YOUTUBE_EMPTY, color = Sm.TextSoft, fontSize = 13.sp)
             Spacer(Modifier.height(12.dp))
             PillButton("Search music", tag = "go_search", onClick = onSearch)
             return@Column
@@ -418,19 +384,17 @@ private fun NowPlayingScreen(controller: MusicController, host: YouTubeHost?, on
         }
         Spacer(Modifier.height(16.dp))
         val saved = offline.any { it.key == track.key } || track.localPath != null
+        val saveOn = controller.settings.saveForOffline
         PillButton(
-            if (saved) "Saved for Offline ✓" else "Save for Offline",
-            enabled = track.canSaveOffline && !saved,
+            if (saved) Policy.SAVED_IN_LIBRARY + " ✓" else Policy.SAVE_FOR_OFFLINE,
+            enabled = saveOn && track.canSaveToLibrary && !saved,
             tag = "save_offline",
         ) { controller.saveForOffline(track) }
         Spacer(Modifier.height(10.dp))
-        val note = when {
-            track.source == MusicSource.YOUTUBE -> Policy.YOUTUBE_NOTICE
-            track.source == MusicSource.SOUNDCLOUD -> Policy.SOUNDCLOUD_NOTICE
-            track.canSaveOffline || saved -> Policy.JAMENDO_BADGE
-            else -> Policy.JAMENDO_NOT_ALLOWED
-        }
-        Text(note, color = Sm.Icon, fontSize = 13.sp, modifier = Modifier.testTag("policy_note").padding(horizontal = 8.dp))
+        Text(
+            if (!saveOn) Policy.SAVE_OFFLINE_OFF else Policy.note(track, saved),
+            color = Sm.Icon, fontSize = 13.sp, modifier = Modifier.testTag("policy_note").padding(horizontal = 8.dp),
+        )
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -440,15 +404,14 @@ private fun NowPlayingScreen(controller: MusicController, host: YouTubeHost?, on
 @Composable
 private fun SearchScreen(controller: MusicController, onPlaying: () -> Unit) {
     val state by controller.search.collectAsState()
-    val browse by controller.activeBrowseSource.collectAsState()
     val offline by controller.offline.tracks.collectAsState()
     var q by rememberSaveable { mutableStateOf(state.query) }
-    LaunchedEffect(browse) { if (state.results.isEmpty() && !state.loading && state.query.isBlank()) controller.search(q) }
+    LaunchedEffect(Unit) { if (state.results.isEmpty() && !state.loading && state.query.isBlank()) controller.search(q) }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = q, onValueChange = { q = it }, singleLine = true, shape = Sm.Pill,
-                placeholder = { Text("Search " + browse.shortLabel) },
+                placeholder = { Text("Search YouTube Music or paste a link") },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { controller.search(q) }),
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Sm.Gold, unfocusedBorderColor = Sm.Gold, focusedContainerColor = Sm.Panel, unfocusedContainerColor = Sm.Panel),
@@ -488,8 +451,8 @@ private fun TrackRow(t: Track, saved: Boolean, current: Boolean = false, trailin
             Text(t.artist, color = Sm.TextSoft, fontSize = 13.sp, maxLines = 1)
             val tags = listOfNotNull(
                 t.source.shortLabel,
-                if (t.isDemo) "Demo/Preview" else null,
-                if (saved || t.localPath != null) "Offline" else if (t.canSaveOffline) "Offline-eligible" else null,
+                if (saved) "Saved in library" else null,
+                if (t.localPath != null) "Offline file" else null,
             )
             Text(tags.joinToString(" · "), color = Sm.Icon, fontSize = 11.sp)
         }
@@ -497,16 +460,16 @@ private fun TrackRow(t: Track, saved: Boolean, current: Boolean = false, trailin
     }
 }
 
-// ---------------------------------------------------------------- Offline, Queue, Settings
+// ---------------------------------------------------------------- Saved library, Queue, Settings
 
 @Composable
 private fun OfflineScreen(controller: MusicController, onPlaying: () -> Unit) {
     val tracks by controller.offline.tracks.collectAsState()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text(Policy.JAMENDO_BADGE, color = Sm.Icon, fontWeight = FontWeight.Medium, modifier = Modifier.testTag("offline_badge"))
-        Text("Jamendo tracks whose artists allow downloads, stored in this app's private storage. YouTube and SoundCloud never download.", color = Sm.TextSoft, fontSize = 13.sp)
+        Text(Policy.YOUTUBE_EMPTY, color = Sm.Icon, fontWeight = FontWeight.Medium, modifier = Modifier.testTag("offline_badge"))
+        Text("Saved items are library bookmarks because YouTube Music controls downloads. Legacy offline files stay playable; nothing is faked as a download.", color = Sm.TextSoft, fontSize = 13.sp)
         Spacer(Modifier.height(8.dp))
-        if (tracks.isEmpty()) Text("No offline tracks yet. Switch to Jamendo, play a track, then tap Save for Offline.", color = Sm.Text, modifier = Modifier.testTag("offline_empty"))
+        if (tracks.isEmpty()) Text("No saved items yet. Play a YouTube Music track, then tap Save for Offline.", color = Sm.Text, modifier = Modifier.testTag("offline_empty"))
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(tracks, key = { _, t -> t.key }) { i, t ->
                 TrackRow(t, saved = true, trailing = {
@@ -522,7 +485,7 @@ private fun QueueScreen(controller: MusicController) {
     val now by controller.nowPlaying.collectAsState()
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Text("Up next", color = Sm.Text, fontWeight = FontWeight.Medium)
-        if (now.queue.isEmpty()) Text("The queue is empty. Play something from Search or the Offline Library.", color = Sm.TextSoft, fontSize = 13.sp)
+        if (now.queue.isEmpty()) Text("The queue is empty. Play something from Search or the Saved library.", color = Sm.TextSoft, fontSize = 13.sp)
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(now.queue, key = { i, t -> t.key + "#" + i }) { i, t ->
                 TrackRow(t, saved = t.localPath != null, current = i == now.index) { controller.play(now.queue, i) }
@@ -535,23 +498,55 @@ private fun QueueScreen(controller: MusicController) {
 private fun SettingsScreen(container: AppContainer) {
     val keys = container.keys
     var yt by remember { mutableStateOf(keys.youTubeApiKey) }
-    var sc by remember { mutableStateOf(keys.soundCloudToken) }
-    var jm by remember { mutableStateOf(keys.jamendoClientId) }
+    var gh by remember { mutableStateOf(keys.githubPat) }
+    var playBg by remember { mutableStateOf(container.settings.playInBackground) }
+    var saveOff by remember { mutableStateOf(container.settings.saveForOffline) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        KeyField("YouTube Data API key", yt, "key_youtube") { yt = it }
-        Text("Free Google Cloud quota: 10,000 units/day (a search costs 100). " + Policy.YOUTUBE_NOTICE, color = Sm.TextSoft, fontSize = 12.sp)
-        KeyField("SoundCloud OAuth access token", sc, "key_soundcloud") { sc = it }
-        Text(Policy.SOUNDCLOUD_NOTICE, color = Sm.TextSoft, fontSize = 12.sp)
-        KeyField("Jamendo client_id", jm, "key_jamendo") { jm = it }
-        Text("Free non-commercial key from the Jamendo developer portal. " + Policy.JAMENDO_BADGE, color = Sm.TextSoft, fontSize = 12.sp)
+        Text("YOUTUBE MUSIC", color = Sm.TextSoft, fontSize = 12.sp, letterSpacing = 1.sp)
+        KeyField("YouTube Data API key (optional search)", yt, "key_youtube") { yt = it }
+        Text("A free Google Cloud key enables in-app search (10,000 units/day; a search costs 100). Playback uses the official embedded YouTube IFrame Player. " + Policy.YOUTUBE_NOTICE, color = Sm.TextSoft, fontSize = 12.sp)
+        Spacer(Modifier.height(16.dp))
+        Text("PLAYBACK & OFFLINE", color = Sm.TextSoft, fontSize = 12.sp, letterSpacing = 1.sp)
+        SettingToggle(
+            "Play in background",
+            "Keep audio playing when you leave the app or lock the screen. YouTube may still pause playback.",
+            playBg, "setting_play_background",
+        ) { playBg = it; container.settings.playInBackground = it }
+        SettingToggle(
+            "Save for offline",
+            "Save songs to the offline library. YouTube Music controls downloads, so YouTube tracks stay as library items; old offline files stay playable.",
+            saveOff, "setting_save_offline",
+        ) { saveOff = it; container.settings.saveForOffline = it }
+        Spacer(Modifier.height(16.dp))
+        Text("ECOSYSTEM", color = Sm.TextSoft, fontSize = 12.sp, letterSpacing = 1.sp)
+        KeyField("GitHub PAT (optional, issue reporting)", gh, "key_github") { gh = it }
+        Text("Fine-grained PAT for toniruffin27-wq with Issues read/write on Source-Hub only. Stored encrypted; never logged. Without a PAT, issues stay queued on this device and warn once.", color = Sm.TextSoft, fontSize = 12.sp)
         Spacer(Modifier.height(14.dp))
-        PillButton("Save keys", tag = "save_keys") {
-            keys.youTubeApiKey = yt; keys.soundCloudToken = sc; keys.jamendoClientId = jm
-            container.controller.showNotice("Keys saved (encrypted on this device).")
+        PillButton("Save & send queued issues", tag = "save_keys") {
+            keys.youTubeApiKey = yt; keys.githubPat = gh
+            container.issueReporter?.requestFlush()
+            container.controller.showNotice("Saved. Queued issues will send when a PAT and network are available.")
         }
         Spacer(Modifier.height(18.dp))
-        Text("Keys are stored encrypted on this device and only sent to their own API. Blank keys use labelled Demo/Preview tracks.", color = Sm.TextSoft, fontSize = 12.sp)
+        Text("Keys are stored encrypted on this device and sent only to their own HTTPS service. Source Music is YouTube Music only.", color = Sm.TextSoft, fontSize = 12.sp)
         Text("Source Music " + BuildConfig.VERSION_NAME + " · UNTESTED on a device", color = Sm.Icon, fontSize = 12.sp, modifier = Modifier.padding(vertical = 12.dp))
+    }
+}
+
+@Composable
+private fun SettingToggle(title: String, detail: String, checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Sm.Text, fontWeight = FontWeight.Medium)
+            Text(detail, color = Sm.TextSoft, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            modifier = Modifier.testTag(tag),
+            colors = SwitchDefaults.colors(checkedThumbColor = Sm.Text, checkedTrackColor = Sm.Gold),
+        )
     }
 }
 

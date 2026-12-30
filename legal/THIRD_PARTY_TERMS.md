@@ -1,17 +1,24 @@
-# Third-party music sources
+# Third-party terms
 
-Source Music is a personal player. It only uses each service the way that service allows.
+## YouTube API Services / YouTube Music
 
-## YouTube (YouTube Data API v3 + YouTube IFrame Player)
-- Search uses the user's own Google Cloud API key (YouTube API Services Terms and Developer Policies apply).
+Source Music uses YouTube Data API v3 for optional in-app search and the official embedded YouTube IFrame Player
+for playback. By using these features you agree to the YouTube Terms of Service, Google Privacy Policy, and the
+YouTube API Services Terms and Developer Policies.
+
+- Search uses the user's own Google Cloud API key. Free quota: 10,000 units/day; a search costs 100 units.
 - Playback happens only in the official embedded IFrame Player, which stays visible at 200×200 or larger.
-- No background audio, no offline downloads, no ad blocking, no changes to the player, no stream extraction.
+- Source Music does not extract streams, block ads, change the player, bypass regional or account limits, or
+  bypass YouTube Music's download and background-playback rules.
+- Video titles, channel names, thumbnails and playback stay credited to YouTube and the respective creators.
+- Source Music shows **"Saved in library (not downloadable)"** for library bookmarks and never fakes a download.
 
-## SoundCloud API
-- Search and streaming with the user's own OAuth token. Streaming only; offline downloads are disabled.
-- Track titles, artists and artwork stay credited to SoundCloud and the uploader.
+## GitHub Issues
 
-## Jamendo API v3.0
-- Search and streaming with a Jamendo client_id (non-commercial use).
-- Save for Offline only when the track's `audiodownload_allowed` is true. Tracks are Creative Commons licensed
-  by their artists; their licence terms apply.
+Optional issue reporting uses the GitHub REST API with a fine-grained personal access token limited to
+`toniruffin27-wq/Source-Hub` Issues read/write. GitHub's Terms of Service and Privacy Statement apply.
+
+## Open-source components
+Android: Kotlin, Jetpack Compose, AndroidX Media3, AndroidX Media, OkHttp, Coil, kotlinx.coroutines, Sentry
+(config-gated crash reporting only). iOS: SwiftUI, AVFoundation, WebKit, MediaPlayer, CryptoKit. Their own licenses
+apply.

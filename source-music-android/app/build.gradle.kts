@@ -29,14 +29,13 @@ android {
         applicationId = "com.sourcemusic.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SENTRY_DSN", "\"${cfg("SENTRY_DSN")}\"")
-        // Default API keys injected at build time (CI passes repository secrets; blank when unset).
-        // A key entered in API Keys & Settings always wins.
+        // Optional build-time default for YouTube search (CI secret; blank when unset).
+        // A key entered in Settings always wins. Playback uses the official IFrame Player.
         buildConfigField("String", "DEFAULT_YOUTUBE_API_KEY", "\"${cfg("YOUTUBE_DATA_API_KEY")}\"")
-        buildConfigField("String", "DEFAULT_JAMENDO_CLIENT_ID", "\"${cfg("JAMENDO_CLIENT_ID")}\"")
     }
 
     signingConfigs {
@@ -65,7 +64,6 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
-        freeCompilerArgs += listOf("-opt-in=androidx.media3.common.util.UnstableApi")
     }
     buildFeatures {
         compose = true
@@ -96,12 +94,14 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
-    // Native playback for SoundCloud / Jamendo / offline files (YouTube plays only in the embedded IFrame Player)
+    // Native playback for legacy offline files. YouTube Music plays in the visible official IFrame Player.
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-datasource:1.5.1")
+    // MediaSession + media-style notification controls.
+    implementation("androidx.media:media:1.7.0")
 
-    // Encrypted API key storage
+    // Encrypted key and GitHub PAT storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // Network + images

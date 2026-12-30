@@ -2,16 +2,14 @@ package com.sourcemusic.app.model
 
 import com.sourcemusic.app.compliance.Policy
 
-/** The three browse/search sources. YouTube Data API is the default on first launch. */
+/** Source Music plays YouTube Music only. */
 enum class MusicSource(
     val label: String,
     val shortLabel: String,
     val offlineAllowed: Boolean,
     val policyNotice: String,
 ) {
-    YOUTUBE("YouTube Data API", "YouTube", false, Policy.YOUTUBE_NOTICE),
-    SOUNDCLOUD("SoundCloud API", "SoundCloud", false, Policy.SOUNDCLOUD_NOTICE),
-    JAMENDO("Jamendo API", "Jamendo", true, Policy.JAMENDO_BADGE);
+    YOUTUBE("YouTube Music", "YouTube Music", false, Policy.YOUTUBE_NOTICE);
 
     companion object {
         val DEFAULT = YOUTUBE
@@ -25,20 +23,17 @@ data class Track(
     val artist: String,
     val artworkUrl: String? = null,
     val durationSec: Int = 0,
-    /** Direct audio URL (SoundCloud / Jamendo / bundled demo). Never set for YouTube. */
-    val streamUrl: String? = null,
-    /** YouTube video id, played only inside the visible embedded IFrame Player. */
+    /** YouTube video id, played only inside the visible official IFrame Player. */
     val youtubeVideoId: String? = null,
-    /** Jamendo audiodownload URL. */
-    val downloadUrl: String? = null,
-    /** Jamendo audiodownload_allowed. */
-    val downloadAllowed: Boolean = false,
-    val isDemo: Boolean = false,
-    /** App-private file path once saved for offline (Jamendo only). */
+    /**
+     * App-private file path for a legacy offline file saved by an older app version. New saves are
+     * library bookmarks only because YouTube Music controls downloads.
+     */
     val localPath: String? = null,
 ) {
     val key: String get() = source.name + ":" + id
-    val canSaveOffline: Boolean get() = Policy.canSaveOffline(this)
+    val canSaveToLibrary: Boolean get() = Policy.canSaveToLibrary(this)
+    val isLocalAudioFile: Boolean get() = !localPath.isNullOrBlank()
 }
 
-data class SearchResult(val tracks: List<Track>, val isDemo: Boolean, val message: String? = null)
+data class SearchResult(val tracks: List<Track>, val message: String? = null)

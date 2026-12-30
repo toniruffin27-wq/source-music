@@ -2,22 +2,24 @@ package com.sourcemusic.app.player
 
 import com.sourcemusic.app.compliance.Policy
 import com.sourcemusic.app.data.MusicCatalog
+import com.sourcemusic.app.issue.EcoIssueReporter
 import com.sourcemusic.app.model.MusicSource
 import com.sourcemusic.app.model.Track
 import com.sourcemusic.app.offline.OfflineLibrary
 import com.sourcemusic.app.playback.PlaybackEngine
+import com.sourcemusic.app.settings.InMemoryPlaybackSettings
+import com.sourcemusic.app.settings.PlaybackSettings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** What is playing right now. Owned by the controller and never touched by browse-source changes. */
+/** What is playing right now. Owned by the controller. */
 data class NowPlayingState(
     val track: Track? = null,
     val queue: List<Track> = emptyList(),
@@ -28,27 +30,27 @@ data class NowPlayingState(
 )
 
 data class SearchState(
-    val source: MusicSource = MusicSource.DEFAULT,
     val query: String = "",
     val loading: Boolean = false,
     val results: List<Track> = emptyList(),
-    val isDemo: Boolean = false,
     val message: String? = null,
 )
 
 /**
- * The single owner of playback. activeBrowseSource only decides where Search looks; switching it never
- * stops, pauses or replaces the current track. Only play() (an explicit user pick) changes what plays.
+ * The single owner of playback. YouTube Music plays only in the visible official IFrame Player; legacy
+ * offline files saved by older versions play through the native engine and may continue in the background.
  */
 class MusicController(
-    private val catalogs: Map<MusicSource, MusicCatalog>,
+    catalogs: Map<MusicSource, MusicCatalog>,
     private val engine: PlaybackEngine,
     val offline: OfflineLibrary,
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val session: PlaybackSession? = null,
+    private val reporter: EcoIssueReporter? = null,
+    val settings: PlaybackSettings = InMemoryPlaybackSettings(),
 ) {
-    private val _browse = MutableStateFlow(MusicSource.DEFAULT)
-    val activeBrowseSource: StateFlow<MusicSource> = _browse
+    private val catalog: MusicCatalog? = catalogs[MusicSource.YOUTUBE]
 
     private val _now = MutableStateFlow(NowPlayingState())
     val nowPlaying: StateFlow<NowPlayingState> = _now
@@ -65,48 +67,66 @@ class MusicController(
 
     private var searchJob: Job? = null
     private var lastEnded = 0
+    private var ducked = false
 
     init {
         scope.launch {
             engine.state.collect { es ->
                 val t = _now.value.track ?: return@collect
-                if (t.source == MusicSource.YOUTUBE) return@collect
-                _now.update {
-                    it.copy(
+                if (!t.isLocalAudioFile) return@collect
+                updateNow(
+                    _now.value.copy(
                         isPlaying = es.isPlaying,
                         positionMs = es.positionMs,
-                        durationMs = if (es.durationMs > 0) es.durationMs else it.durationMs,
-                    )
-                }
+                        durationMs = if (es.durationMs > 0L) es.durationMs else _now.value.durationMs,
+                    ),
+                )
                 if (es.endedCount > lastEnded) { lastEnded = es.endedCount; next() }
             }
         }
     }
 
-    // ---- Browse source (never touches playback) ----
-
-    fun selectBrowseSource(source: MusicSource) {
-        if (_browse.value == source) return
-        _browse.value = source
-        searchJob?.cancel()
-        _search.value = SearchState(source = source, query = _search.value.query)
-        val q = _search.value.query
-        if (q.isNotBlank()) search(q)
+    private fun updateNow(next: NowPlayingState) {
+        if (next == _now.value) return
+        _now.value = next
+        session?.update(next)
     }
 
+    private fun mutateNow(block: (NowPlayingState) -> NowPlayingState) {
+        updateNow(block(_now.value))
+    }
+
+    // ---- Search ----
+
     fun search(query: String) {
-        val source = _browse.value
-        val catalog = catalogs[source] ?: return
+        val c = catalog
+        if (c == null) {
+            _search.value = SearchState(query = query, message = "Search is not available.")
+            return
+        }
         searchJob?.cancel()
-        _search.value = SearchState(source = source, query = query, loading = true)
+        _search.value = SearchState(query = query, loading = true)
         searchJob = scope.launch {
             val next = try {
-                val r = withContext(io) { catalog.search(query) }
-                SearchState(source, query, false, r.tracks, r.isDemo, r.message ?: if (r.tracks.isEmpty()) "No results." else null)
+                val r = withContext(io) { c.search(query) }
+                SearchState(
+                    query = query,
+                    loading = false,
+                    results = r.tracks,
+                    message = r.message ?: if (r.tracks.isEmpty()) "No results." else null,
+                )
             } catch (e: Exception) {
-                SearchState(source, query, false, emptyList(), false, "Search failed: " + (e.message ?: "network error"))
+                reporter?.report(
+                    severity = "error",
+                    category = "network",
+                    code = "SEARCH_FAILED",
+                    message = "Search request failed (" + e.javaClass.simpleName + ").",
+                    screen = "search",
+                    operation = "search",
+                )
+                SearchState(query = query, loading = false, message = "Search failed. Check the network and try again.")
             }
-            if (_browse.value == source) _search.value = next
+            _search.value = next
         }
     }
 
@@ -117,41 +137,81 @@ class MusicController(
         val i = index.coerceIn(0, queue.lastIndex)
         val pick = queue[i]
         val t = offline.find(pick.key) ?: pick
-        _now.value = NowPlayingState(t, queue, i, isPlaying = true, positionMs = 0L, durationMs = t.durationSec * 1000L)
+        lastEnded = 0
+        updateNow(
+            NowPlayingState(
+                track = t,
+                queue = queue,
+                index = i,
+                isPlaying = true,
+                positionMs = 0L,
+                durationMs = t.durationSec * 1000L,
+            ),
+        )
         start(t)
     }
 
     private fun start(t: Track) {
-        if (t.source == MusicSource.YOUTUBE) {
-            // YouTube plays only in the visible embedded IFrame Player.
+        if (!t.isLocalAudioFile) {
+            // YouTube Music plays only in the visible official IFrame Player.
             engine.stop()
+            if (t.youtubeVideoId.isNullOrBlank()) {
+                _notice.value = "This track has no playable video id."
+                reporter?.report(
+                    severity = "warning", category = "logic", code = "TRACK_NO_VIDEO_ID",
+                    message = "A selected track had no playable YouTube Music video id.",
+                    screen = "now_playing", operation = "play",
+                )
+                mutateNow { it.copy(isPlaying = false) }
+            }
             return
         }
         scope.launch {
-            val resolved = if (t.localPath != null) t else withContext(io) { catalogs[t.source]?.resolve(t) ?: t }
+            val file = File(t.localPath!!)
+            if (!file.exists()) {
+                reporter?.report(
+                    severity = "warning", category = "runtime", code = "LEGACY_FILE_MISSING",
+                    message = "A saved legacy offline file was missing. Falling back to the YouTube player.",
+                    screen = "now_playing", operation = "play",
+                )
+                mutateNow { if (it.track?.key == t.key) it.copy(track = t.copy(localPath = null)) else it }
+                engine.stop()
+                return@launch
+            }
             if (_now.value.track?.key != t.key) return@launch
-            val uri = resolved.localPath?.let { File(it).toURI().toString() } ?: resolved.streamUrl
-            if (uri == null) { _notice.value = "This track has no playable stream."; return@launch }
-            val headers = if (resolved.localPath != null) emptyMap() else catalogs[t.source]?.streamHeaders() ?: emptyMap()
-            engine.play(uri, headers)
+            engine.setVolume(if (ducked) 0.25f else 1f)
+            engine.play(file.toURI().toString(), emptyMap())
         }
     }
 
     fun togglePlayPause() {
         val now = _now.value
+        if (now.track == null) return
+        if (now.isPlaying) pause() else resumeFromSystem()
+    }
+
+    /** Pauses current playback. Used by UI, audio focus, headphone unplug and background policy. */
+    fun pause() {
+        val now = _now.value
         val t = now.track ?: return
-        if (t.source == MusicSource.YOUTUBE) {
-            _now.value = now.copy(isPlaying = !now.isPlaying)
-            return
-        }
-        if (now.isPlaying) engine.pause() else engine.resume()
-        _now.value = now.copy(isPlaying = !now.isPlaying)
+        if (!now.isPlaying) return
+        if (t.isLocalAudioFile) engine.pause()
+        updateNow(now.copy(isPlaying = false))
+    }
+
+    /** Resumes current playback from notification, media button or audio-focus regain. */
+    fun resumeFromSystem() {
+        val now = _now.value
+        val t = now.track ?: return
+        if (now.isPlaying) return
+        if (t.isLocalAudioFile) engine.resume()
+        updateNow(now.copy(isPlaying = true))
     }
 
     fun next() {
         val now = _now.value
         if (now.index < now.queue.lastIndex) play(now.queue, now.index + 1)
-        else _now.value = now.copy(isPlaying = false)
+        else mutateNow { it.copy(isPlaying = false) }
     }
 
     fun previous() {
@@ -163,8 +223,9 @@ class MusicController(
     fun seekTo(positionMs: Long) {
         val now = _now.value
         val t = now.track ?: return
-        if (t.source == MusicSource.YOUTUBE) _youTubeSeek.value = positionMs else engine.seekTo(positionMs)
-        _now.value = now.copy(positionMs = positionMs)
+        val clamped = positionMs.coerceAtLeast(0L)
+        if (!t.isLocalAudioFile) _youTubeSeek.value = clamped else engine.seekTo(clamped)
+        updateNow(now.copy(positionMs = clamped))
     }
 
     fun consumeYouTubeSeek() { _youTubeSeek.value = null }
@@ -172,39 +233,54 @@ class MusicController(
     /** Reports from the embedded YouTube player. */
     fun onYouTubeState(playing: Boolean?, ended: Boolean) {
         val now = _now.value
-        if (now.track?.source != MusicSource.YOUTUBE) return
+        if (now.track == null || now.track.isLocalAudioFile) return
         if (ended) { next(); return }
-        if (playing != null && playing != now.isPlaying) _now.value = now.copy(isPlaying = playing)
+        if (playing != null && playing != now.isPlaying) updateNow(now.copy(isPlaying = playing))
     }
 
     fun onYouTubeProgress(positionMs: Long, durationMs: Long) {
-        _now.update { if (it.track?.source == MusicSource.YOUTUBE) it.copy(positionMs = positionMs, durationMs = durationMs) else it }
+        val now = _now.value
+        val t = now.track ?: return
+        if (t.isLocalAudioFile) return
+        updateNow(now.copy(positionMs = positionMs.coerceAtLeast(0L), durationMs = durationMs.coerceAtLeast(0L)))
+    }
+
+    /** Audio-focus ducking for native legacy files. The WebView player controls its own volume. */
+    fun setDucked(duck: Boolean) {
+        ducked = duck
+        engine.setVolume(if (duck) 0.25f else 1f)
     }
 
     /**
-     * App left the foreground or locked. YouTube must not keep playing as background audio, so it is paused.
-     * Returns true when a YouTube track was paused.
+     * App left the foreground or locked. YouTube Music pauses only when Play in background is off;
+     * legacy local audio continues under the foreground service. Returns true when playback was paused.
      */
     fun onAppBackgrounded(): Boolean {
         val now = _now.value
-        if (Policy.YOUTUBE_PAUSE_IN_BACKGROUND && now.track?.source == MusicSource.YOUTUBE && now.isPlaying) {
-            _now.value = now.copy(isPlaying = false)
+        val t = now.track
+        if (!settings.playInBackground && Policy.YOUTUBE_PAUSE_IN_BACKGROUND && t != null && !t.isLocalAudioFile && now.isPlaying) {
+            updateNow(now.copy(isPlaying = false))
             return true
         }
         return false
     }
 
-    // ---- Offline ----
+    // ---- Saved library ----
 
     fun saveForOffline(track: Track) {
-        Policy.offlineRefusal(track)?.let { _notice.value = it; return }
+        if (!settings.saveForOffline) { _notice.value = Policy.SAVE_OFFLINE_OFF; return }
+        if (!Policy.canSaveToLibrary(track)) { _notice.value = Policy.YOUTUBE_NOTICE; return }
         scope.launch {
             _notice.value = try {
                 val saved = withContext(io) { offline.save(track) }
-                _now.update { if (it.track?.key == saved.key) it.copy(track = saved) else it }
-                "Saved for offline: " + saved.title + " — " + Policy.JAMENDO_BADGE
+                "Saved in library (not downloadable): " + saved.title
             } catch (e: Exception) {
-                "Save for Offline failed: " + (e.message ?: "download error")
+                reporter?.report(
+                    severity = "error", category = "runtime", code = "LIBRARY_SAVE_FAILED",
+                    message = "Could not save an item to the library (" + e.javaClass.simpleName + ").",
+                    screen = "saved", operation = "save",
+                )
+                "Could not save to library. Try again."
             }
         }
     }
@@ -214,5 +290,8 @@ class MusicController(
     fun clearNotice() { _notice.value = null }
     fun showNotice(text: String) { _notice.value = text }
 
-    fun release() { engine.release() }
+    fun release() {
+        updateNow(NowPlayingState())
+        engine.release()
+    }
 }

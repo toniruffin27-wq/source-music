@@ -10,7 +10,7 @@ data class EngineState(
     val endedCount: Int = 0,
 )
 
-/** Native audio (SoundCloud / Jamendo / offline files). YouTube never goes through here. */
+/** Native audio for legacy offline files. YouTube Music plays in the visible official IFrame Player. */
 interface PlaybackEngine {
     val state: StateFlow<EngineState>
     fun play(uri: String, headers: Map<String, String>)
@@ -18,5 +18,6 @@ interface PlaybackEngine {
     fun resume()
     fun seekTo(positionMs: Long)
     fun stop()
+    fun setVolume(volume: Float) {}
     fun release()
 }

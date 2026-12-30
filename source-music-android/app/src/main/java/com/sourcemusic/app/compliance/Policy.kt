@@ -6,10 +6,13 @@ import com.sourcemusic.app.model.Track
 /** Source rules, enforced in code and shown in the UI. */
 object Policy {
     const val YOUTUBE_NOTICE =
-        "YouTube policy: video must stay visible (min 200×200), no background audio, no offline downloads, ads untouched."
-    const val SOUNDCLOUD_NOTICE = "SoundCloud policy: streaming only — offline downloads disabled."
-    const val JAMENDO_BADGE = "Offline Ready • Indie / Creative Commons"
-    const val JAMENDO_NOT_ALLOWED = "This Jamendo artist has not allowed downloads for this track (audiodownload_allowed = false)."
+        "YouTube Music controls downloads and background play. Video must stay visible (min 200×200), no cached downloads, ads untouched."
+    const val YOUTUBE_EMPTY =
+        "YouTube Music controls downloads; saved items stay in your library."
+    const val SAVED_IN_LIBRARY = "Saved in library (not downloadable)"
+    const val SAVE_FOR_OFFLINE = "Save for Offline"
+    const val SAVE_OFFLINE_OFF = "Save for offline is off in Settings."
+    const val LEGACY_OFFLINE_NOTE = "Legacy offline file stored in app-private storage."
 
     /** YouTube embedded player must never be smaller than 200 x 200 dp. */
     const val YOUTUBE_MIN_PLAYER_DP = 200
@@ -17,23 +20,17 @@ object Policy {
     const val YOUTUBE_PLAYER_DP = 240
     /** Size used in the pinned player on every other screen. */
     const val YOUTUBE_PINNED_PLAYER_DP = 208
-    /** No audio-only background play: YouTube pauses when the app leaves the foreground or locks. */
+    /** YouTube pauses when the app leaves the foreground or locks. Legacy local files may continue. */
     const val YOUTUBE_PAUSE_IN_BACKGROUND = true
     const val YOUTUBE_OFFLINE_ALLOWED = false
-    const val SOUNDCLOUD_OFFLINE_ALLOWED = false
     /** Origin passed to the embedded player (also the WebView base URL). */
     const val EMBED_ORIGIN = "https://com.sourcemusic.app"
 
-    fun canSaveOffline(t: Track): Boolean =
-        t.source == MusicSource.JAMENDO && t.downloadAllowed && !t.downloadUrl.isNullOrBlank()
+    /** YouTube Music allows library bookmarks, but the app must never claim a download exists. */
+    fun canSaveToLibrary(t: Track): Boolean = t.source == MusicSource.YOUTUBE
 
-    /** Why a track cannot be saved, or null when it can. */
-    fun offlineRefusal(t: Track): String? = when {
-        t.source == MusicSource.YOUTUBE -> YOUTUBE_NOTICE
-        t.source == MusicSource.SOUNDCLOUD -> SOUNDCLOUD_NOTICE
-        !canSaveOffline(t) -> JAMENDO_NOT_ALLOWED
-        else -> null
-    }
+    /** Legacy hook retained for callers that still ask why direct caching is unavailable. */
+    fun offlineRefusal(@Suppress("UNUSED_PARAMETER") t: Track): String = YOUTUBE_NOTICE
 
     fun youTubeEmbedUrl(videoId: String): String =
         "https://www.youtube.com/embed/" + videoId + "?enablejsapi=1&playsinline=1"
@@ -65,5 +62,11 @@ function smPlay(){ if(player&&player.playVideo){player.playVideo();} }
 function smPause(){ if(player&&player.pauseVideo){player.pauseVideo();} }
 function smSeek(ms){ if(player&&player.seekTo){player.seekTo(ms/1000,true);} }
 </script></body></html>"""
+    }
+
+    fun note(t: Track, saved: Boolean): String = when {
+        t.isLocalAudioFile -> LEGACY_OFFLINE_NOTE
+        saved -> SAVED_IN_LIBRARY
+        else -> YOUTUBE_NOTICE
     }
 }

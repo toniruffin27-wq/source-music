@@ -5,29 +5,27 @@ import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
-/** User-entered API keys. Stored encrypted; never logged, never sent anywhere except the matching API. */
+/**
+ * On-device secrets: an optional YouTube Data API key for search, and an optional fine-grained
+ * GitHub PAT used only to send IssueEvents to the Source Hub issues queue. Never logged.
+ */
 interface ApiKeyStore {
     var youTubeApiKey: String
-    var soundCloudToken: String
-    var jamendoClientId: String
+    var githubPat: String
 }
 
 class InMemoryApiKeyStore : ApiKeyStore {
     override var youTubeApiKey: String = ""
-    override var soundCloudToken: String = ""
-    override var jamendoClientId: String = ""
+    override var githubPat: String = ""
 }
 
 class EncryptedApiKeyStore private constructor(private val prefs: SharedPreferences) : ApiKeyStore {
     override var youTubeApiKey: String
         get() = prefs.getString("youtube_api_key", "").orEmpty()
         set(v) { prefs.edit().putString("youtube_api_key", v.trim()).apply() }
-    override var soundCloudToken: String
-        get() = prefs.getString("soundcloud_token", "").orEmpty()
-        set(v) { prefs.edit().putString("soundcloud_token", v.trim()).apply() }
-    override var jamendoClientId: String
-        get() = prefs.getString("jamendo_client_id", "").orEmpty()
-        set(v) { prefs.edit().putString("jamendo_client_id", v.trim()).apply() }
+    override var githubPat: String
+        get() = prefs.getString("github_pat", "").orEmpty()
+        set(v) { prefs.edit().putString("github_pat", v.trim()).apply() }
 
     companion object {
         /** Falls back to memory-only (never plain-text disk) if the Android Keystore is unavailable. */

@@ -1,17 +1,16 @@
 import Foundation
 import Security
 
-/// User-entered API keys. Stored in the Keychain (this device only); never logged.
+/// On-device secrets: an optional YouTube Data API key for search, and an optional fine-grained
+/// GitHub PAT used only to send IssueEvents to the Source Hub issues queue. Stored in the Keychain; never logged.
 protocol APIKeyStore: AnyObject {
     var youTubeAPIKey: String { get set }
-    var soundCloudToken: String { get set }
-    var jamendoClientId: String { get set }
+    var githubPat: String { get set }
 }
 
 final class InMemoryAPIKeyStore: APIKeyStore {
     var youTubeAPIKey = ""
-    var soundCloudToken = ""
-    var jamendoClientId = ""
+    var githubPat = ""
 }
 
 final class KeychainAPIKeyStore: APIKeyStore {
@@ -21,13 +20,9 @@ final class KeychainAPIKeyStore: APIKeyStore {
         get { read("youtube_api_key") }
         set { write("youtube_api_key", newValue) }
     }
-    var soundCloudToken: String {
-        get { read("soundcloud_token") }
-        set { write("soundcloud_token", newValue) }
-    }
-    var jamendoClientId: String {
-        get { read("jamendo_client_id") }
-        set { write("jamendo_client_id", newValue) }
+    var githubPat: String {
+        get { read("github_pat") }
+        set { write("github_pat", newValue) }
     }
 
     private func base(_ account: String) -> [String: Any] {

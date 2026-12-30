@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/toniruffin27-wq/Source-Hub/docs/ecosystem/schemas.json",
+  "title": "Source Ecosystem shared protocol",
+  "description": "Shared message contracts for IdeaBrief, BotPlan, BuildPacket, GitHubRun, BuildReport and IssueEvent. Timestamps are ISO-8601 UTC. Durations are integer milliseconds. Work branches may use overhaul/<id> (Source Hub) or bots/<id> (Source Bots); main is never a work branch.",
+  "$defs": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+    },
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "IdeaBrief": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "created_at", "source_app", "session_id", "title", "goal", "constraints", "acceptance", "priority", "attachments"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "source_app": { "type": "string", "enum": ["great_source_ai", "source_bots", "source_hub"] },
+        "session_id": { "$ref": "#/$defs/uuid" },
+        "title": { "type": "string", "minLength": 1 },
+        "goal": { "type": "string", "minLength": 1 },
+        "constraints": { "type": "array", "items": { "type": "string" } },
+        "acceptance": { "type": "array", "items": { "type": "string" } },
+        "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "value"],
+            "properties": {
+              "kind": { "type": "string", "enum": ["text", "link", "image"] },
+              "value": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "BotPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "brief_id", "created_at", "created_by", "summary", "steps", "requires_confirmation", "questions", "status"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "brief_id": { "$ref": "#/$defs/uuid" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "created_by": { "type": "string", "const": "source_bots" },
+        "summary": { "type": "string" },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["n", "action", "owner", "done_when", "risk"],
+            "properties": {
+              "n": { "type": "integer", "minimum": 1 },
+              "action": { "type": "string" },
+              "owner": { "type": "string", "enum": ["bots", "great_source_ai", "source_hub"] },
+              "done_when": { "type": "string" },
+              "risk": { "type": "string", "enum": ["low", "medium", "high"] }
+            }
+          }
+        },
+        "requires_confirmation": { "type": "boolean" },
+        "questions": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": "string", "enum": ["draft", "open", "approved", "rejected"] }
+      }
+    },
+    "BuildPacket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "plan_id", "created_at", "target_repo", "base_branch", "work_branch", "title", "files", "workflow", "inputs", "needs_pat", "approved_by_operator"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "plan_id": { "$ref": "#/$defs/uuid" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "target_repo": { "type": "string", "enum": ["Source-Hub", "great-source-ai", "source-reader-ai", "sourcebots", "source-music"] },
+        "base_branch": { "type": "string", "minLength": 1 },
+        "work_branch": { "type": "string", "pattern": "^(overhaul|bots)/[A-Za-z0-9._-]+$" },
+        "title": { "type": "string", "minLength": 1 },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "change", "summary"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "change": { "type": "string", "enum": ["create", "update", "delete"] },
+              "summary": { "type": "string" }
+            }
+          }
+        },
+        "workflow": { "type": "string", "minLength": 1 },
+        "inputs": { "type": "object" },
+        "needs_pat": { "type": "boolean" },
+        "approved_by_operator": { "type": "boolean" }
+      }
+    },
+    "GitHubRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "packet_id", "repo", "run_id", "run_url", "branch", "commit_sha", "started_at", "completed_at", "status", "conclusion", "phases", "total_duration_ms"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "packet_id": { "$ref": "#/$defs/uuid" },
+        "repo": { "type": "string" },
+        "run_id": { "type": "integer", "minimum": 1 },
+        "run_url": { "type": "string" },
+        "branch": { "type": "string" },
+        "commit_sha": { "type": "string" },
+        "started_at": { "$ref": "#/$defs/timestamp" },
+        "completed_at": { "oneOf": [{ "$ref": "#/$defs/timestamp" }, { "type": "null" }] },
+        "status": { "type": "string", "enum": ["queued", "in_progress", "completed"] },
+        "conclusion": { "type": ["string", "null"], "enum": ["success", "failure", "cancelled", "skipped", null] },
+        "phases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "started_at", "completed_at", "duration_ms"],
+            "properties": {
+              "name": { "type": "string", "enum": ["checkout", "setup-java", "gradle", "test", "package", "upload"] },
+              "started_at": { "$ref": "#/$defs/timestamp" },
+              "completed_at": { "$ref": "#/$defs/timestamp" },
+              "duration_ms": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "total_duration_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "BuildReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "run_id", "created_at", "repo", "version_name", "version_code", "apk_bytes", "tests_total", "tests_passed", "tests_failed", "artifact_url", "summary", "issues"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "run_id": { "$ref": "#/$defs/uuid" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "repo": { "type": "string" },
+        "version_name": { "type": "string" },
+        "version_code": { "type": "integer", "minimum": 0 },
+        "apk_bytes": { "type": "integer", "minimum": 0 },
+        "tests_total": { "type": "integer", "minimum": 0 },
+        "tests_passed": { "type": "integer", "minimum": 0 },
+        "tests_failed": { "type": "integer", "minimum": 0 },
+        "artifact_url": { "type": ["string", "null"] },
+        "summary": { "type": "string" },
+        "issues": { "type": "array", "items": { "$ref": "#/$defs/uuid" } }
+      }
+    },
+    "IssueEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "created_at", "app", "app_version", "severity", "category", "code", "message", "context", "stack", "fingerprint", "dedupe_key", "duration_ms", "reported_to_hub"],
+      "properties": {
+        "id": { "$ref": "#/$defs/uuid" },
+        "created_at": { "$ref": "#/$defs/timestamp" },
+        "app": { "type": "string", "enum": ["source_hub", "great_source_ai", "source_bots", "source_ai_reader", "source_music"] },
+        "app_version": { "type": "string", "minLength": 1 },
+        "severity": { "type": "string", "enum": ["error", "warning", "info"] },
+        "category": { "type": "string", "enum": ["runtime", "build", "sync", "network", "logic"] },
+        "code": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["screen", "operation"],
+          "properties": {
+            "screen": { "type": "string", "maxLength": 80 },
+            "operation": { "type": "string", "maxLength": 80 }
+          }
+        },
+        "stack": { "type": "string", "maxLength": 8000 },
+        "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "dedupe_key": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "reported_to_hub": { "type": "boolean" }
+      }
+    }
+  }
+}

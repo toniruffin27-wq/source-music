@@ -59,6 +59,10 @@ struct LockView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lock_screen")
+        .onAppear {
+            let wait = gate.lockoutSecondsLeft()
+            if wait > 0 { status = "Too many wrong tries. Wait \(wait) seconds." }
+        }
     }
 
     private func keyButton(_ k: String) -> some View {

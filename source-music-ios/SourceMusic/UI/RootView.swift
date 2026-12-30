@@ -12,9 +12,9 @@ enum Screen: String, CaseIterable, Identifiable {
         switch self {
         case .nowPlaying: return "Now Playing"
         case .search: return "Search"
-        case .offline: return "Offline Library"
+        case .offline: return "Saved / Offline"
         case .queue: return "Playlists / Queue"
-        case .settings: return "API Keys & Settings"
+        case .settings: return "Settings & Ecosystem"
         }
     }
 }
@@ -26,7 +26,7 @@ struct RootView: View {
     @State private var locked = true
 
     private var videoId: String? {
-        guard let t = controller.nowPlaying.track, t.source == .youtube else { return nil }
+        guard let t = controller.nowPlaying.track, t.source == .youtube, !t.isLocalAudioFile else { return nil }
         return t.youtubeVideoId
     }
 
@@ -36,7 +36,7 @@ struct RootView: View {
                 LockView(gate: container.lockGate) { locked = false }
             } else {
                 MainShell(container: container) {
-                    controller.onAppBackgrounded() // the player is hidden behind the lock, so YouTube pauses
+                    if controller.onAppBackgrounded() { container.youTube?.pause() }
                     container.lockGate.lock()
                     locked = true
                 }
@@ -44,8 +44,7 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { phase in
             if phase != .active {
-                controller.onAppBackgrounded()
-                container.youTube?.pause()
+                if controller.onAppBackgrounded() { container.youTube?.pause() }
             }
         }
         .onChange(of: videoId) { id in
@@ -72,8 +71,8 @@ struct MainShell: View {
             Sm.sky.ignoresSafeArea()
             VStack(spacing: 0) {
                 topBar
-                SourceChips()
-                if let yt = controller.nowPlaying.track, yt.source == .youtube, screen != .nowPlaying {
+                if let yt = controller.nowPlaying.track, yt.source == .youtube, !yt.isLocalAudioFile,
+                   !(yt.youtubeVideoId ?? "").isEmpty, screen != .nowPlaying {
                     PinnedYouTube(track: yt, host: container.youTube)
                 }
                 Group {
@@ -82,7 +81,7 @@ struct MainShell: View {
                     case .search: SearchView { screen = .nowPlaying }
                     case .offline: OfflineView { screen = .nowPlaying }
                     case .queue: QueueView()
-                    case .settings: SettingsView(keys: container.keys)
+                    case .settings: SettingsView(keys: container.keys, settings: container.settings, issueReporter: container.issueReporter)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -91,7 +90,6 @@ struct MainShell: View {
                 Color.black.opacity(0.25).ignoresSafeArea()
                     .onTapGesture { sidebarOpen = false }
                 Sidebar(screen: screen,
-                        onSource: { controller.selectBrowseSource($0); sidebarOpen = false },
                         onScreen: { screen = $0; sidebarOpen = false },
                         onLock: { sidebarOpen = false; onLock() })
                     .transition(.move(edge: .leading))
@@ -136,45 +134,10 @@ struct MainShell: View {
     }
 }
 
-struct SourceChips: View {
-    @EnvironmentObject var controller: MusicController
-
-    var body: some View {
-        let active = controller.activeBrowseSource
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Active source: " + active.label + (active == .defaultSource ? " (Default)" : ""))
-                .font(.system(size: 13))
-                .foregroundColor(Sm.text)
-                .accessibilityIdentifier("active_source")
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(MusicSource.allCases) { s in
-                        let on = s == active
-                        Button { controller.selectBrowseSource(s) } label: {
-                            Text(s.shortLabel + (on ? " ✓" : ""))
-                                .font(.system(size: 14, weight: on ? .medium : .regular))
-                                .foregroundColor(Sm.text)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 9)
-                                .background(Capsule().fill(on ? AnyShapeStyle(Sm.goldFill) : AnyShapeStyle(Sm.wash)))
-                                .goldTrim(Capsule(), width: on ? 2 : 1.25)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(s.label + (on ? ", selected" : ""))
-                        .accessibilityIdentifier("chip_" + s.tagName)
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-        .padding(.horizontal, 16)
-    }
-}
-
 struct SourceBadge: View {
     let track: Track
     var body: some View {
-        Text(track.source.label + (track.isDemo ? " · Demo/Preview" : "") + (track.localPath != nil ? " · Offline" : ""))
+        Text(track.source.label + (track.localPath != nil ? " · Legacy offline file" : " · Official player"))
             .font(.system(size: 12))
             .foregroundColor(Sm.icon)
             .padding(.horizontal, 12)
@@ -215,24 +178,19 @@ struct PinnedYouTube: View {
 
 struct Sidebar: View {
     let screen: Screen
-    let onSource: (MusicSource) -> Void
     let onScreen: (Screen) -> Void
     let onLock: () -> Void
-    @EnvironmentObject var controller: MusicController
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Source Music").font(.system(size: 24, weight: .light)).foregroundColor(Sm.icon).padding(.bottom, 8)
-                Text("ACTIVE SOURCE").font(.system(size: 12)).kerning(1).foregroundColor(Sm.textSoft)
-                ForEach(MusicSource.allCases) { s in
-                    row(s.label + (s == .defaultSource ? " [Default]" : ""), selected: s == controller.activeBrowseSource, id: "sidebar_source_" + s.tagName) { onSource(s) }
-                }
-                Text("LIBRARY").font(.system(size: 12)).kerning(1).foregroundColor(Sm.textSoft).padding(.top, 10)
+                Text("Source Music").font(.system(size: 24, weight: .light)).foregroundColor(Sm.icon).padding(.bottom, 2)
+                Text("YouTube Music only").font(.system(size: 12)).foregroundColor(Sm.textSoft).padding(.bottom, 6)
+                Text("LIBRARY").font(.system(size: 12)).kerning(1).foregroundColor(Sm.textSoft).padding(.top, 6)
                 ForEach(Screen.allCases) { sc in
                     row(sc.label, selected: sc == screen, id: "nav_" + sc.rawValue) { onScreen(sc) }
                 }
-                row("Lock App (0110)", selected: false, id: "nav_LOCK", icon: "lock.fill", action: onLock)
+                row("Lock App", selected: false, id: "nav_LOCK", icon: "lock.fill", action: onLock)
                     .padding(.top, 10)
             }
             .padding(16)

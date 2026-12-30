@@ -2,7 +2,6 @@
 // Default API keys are injected at build time (CI writes Config/Secrets.xcconfig from repository secrets).
 // Source control keeps them blank; a key entered in API Keys & Settings always wins.
 YOUTUBE_DATA_API_KEY =
-JAMENDO_CLIENT_ID =
 SOURCE_MUSIC_TEAM_ID =
 
 #include? "Secrets.xcconfig"
