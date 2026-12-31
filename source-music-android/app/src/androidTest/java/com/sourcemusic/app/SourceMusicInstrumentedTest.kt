@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.sourcemusic.app.data.MusicCatalog
@@ -66,7 +67,7 @@ class SourceMusicInstrumentedTest {
         compose.onNodeWithTag("track_YOUTUBE:vid1").performClick()
         compose.onNodeWithTag("youtube_player").assertIsDisplayed()
         compose.onNodeWithTag("now_title").assertTextEquals("Emulator Song")
-        compose.onNodeWithTag("save_offline").performClick()
+        compose.onNodeWithTag("save_offline").performScrollTo().performClick()
         compose.waitUntil(timeoutMillis = 5_000) { c.controller.offline.tracks.value.size == 1 }
         assertTrue(c.controller.offline.tracks.value.single().localPath == null)
         assertTrue(c.controller.nowPlaying.value.isPlaying)
@@ -75,14 +76,14 @@ class SourceMusicInstrumentedTest {
 
         // Real taps on the left sidebar
         compose.onNodeWithTag("menu_button").performClick()
-        compose.onNodeWithTag("nav_SETTINGS").performClick()
-        compose.onNodeWithTag("key_youtube").assertIsDisplayed()
-        compose.onNodeWithTag("key_github").assertIsDisplayed()
-        compose.onNodeWithTag("setting_play_background").assertIsDisplayed()
-        compose.onNodeWithTag("setting_save_offline").assertIsDisplayed()
+        compose.onNodeWithTag("nav_SETTINGS").performScrollTo().performClick()
+        compose.onNodeWithTag("key_youtube").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("key_github").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("setting_play_background").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("setting_save_offline").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("now_title").assertDoesNotExist()
         compose.onNodeWithTag("menu_button").performClick()
-        compose.onNodeWithTag("nav_LOCK").performClick()
+        compose.onNodeWithTag("nav_LOCK").performScrollTo().performClick()
         compose.onNodeWithTag("lock_screen").assertIsDisplayed()
     }
 }
