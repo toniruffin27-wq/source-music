@@ -5,7 +5,8 @@ Version 0.3.0 (version code 3). The automated JVM tests pass. **This app is not 
 Use a Galaxy Tab A9+ 5G and a Galaxy Tab 11 if available. Tick each item only after you see it work.
 
 ## Install and first run
-- [ ] Install the Android APK on the tablet.
+- [ ] Install the signed release APK on the tablet. Remove any older debug install first.
+- [ ] Confirm the package is `com.sourcemusic.app`, version `0.3.0` (version code 3), signed with the shared release certificate (SHA-256 `74e8ddb4…0683`).
 - [ ] App opens on the 0110 lock screen.
 - [ ] Wrong code shows the remaining tries. Restart the app: the attempts and lockout deadline stay.
 - [ ] Unlock with 0110.

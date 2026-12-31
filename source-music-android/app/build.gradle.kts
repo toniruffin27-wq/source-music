@@ -15,11 +15,18 @@ fun cfg(key: String, default: String = ""): String =
     (System.getenv(key)?.takeIf { it.isNotBlank() } ?: localProps.getProperty(key) ?: default)
         .replace("\"", "")
 
-// Optional local release signing (Kate signs locally). Absent file = unsigned release APK.
+// Release signing: shared Source ecosystem key from environment variables (CI/local),
+// or a git-ignored keystore.properties. No key = unsigned release APK, never debug-signed.
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
+fun signingValue(env: String, prop: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProps.getProperty(prop)?.takeIf { it.isNotBlank() }
+val signingStoreFile = signingValue("SIGNING_KEYSTORE", "storeFile")
+val signingStorePassword = signingValue("SIGNING_STORE_PASSWORD", "storePassword")
+val signingKeyAlias = signingValue("SIGNING_KEY_ALIAS", "keyAlias")
+val signingKeyPassword = signingValue("SIGNING_KEY_PASSWORD", "keyPassword") ?: signingStorePassword
 
 android {
     namespace = "com.sourcemusic.app"
@@ -39,12 +46,12 @@ android {
     }
 
     signingConfigs {
-        if (keystoreProps.getProperty("storeFile") != null) {
+        if (signingStoreFile != null) {
             create("release") {
-                storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
-                storePassword = keystoreProps.getProperty("storePassword")
-                keyAlias = keystoreProps.getProperty("keyAlias")
-                keyPassword = keystoreProps.getProperty("keyPassword")
+                storeFile = rootProject.file(signingStoreFile)
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
             }
         }
     }

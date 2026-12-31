@@ -3,6 +3,7 @@ name: Android
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -24,10 +25,30 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Decode shared release keystore
+        id: keystore
+        env:
+          KS_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          STORE_PW: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KS_B64" ] && [ -n "$STORE_PW" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PW" ]; then
+            printf '%s' "$KS_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Shared release signing secrets are not set; the release APK will be unsigned."
+          fi
       - name: Unit + Compose round-trip tests (Robolectric), assembleDebug, assembleRelease (R8)
         env:
           # Optional default YouTube search key baked into BuildConfig (blank when unset). Never echoed.
           YOUTUBE_DATA_API_KEY: ${{ secrets.YOUTUBE_DATA_API_KEY }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug assembleRelease
       - name: Test counts
         if: always()
@@ -44,10 +65,13 @@ jobs:
           print(f"UNIT_TESTS total={total} failures={fail} errors={err} skipped={skip}")
           print(f"COMPOSE_UI_TESTS={compose}")
           PY
-      - name: Verify APKs (aapt, size, SHA-256)
+      - name: Verify APKs (aapt, signature, size, SHA-256)
         run: |
-          AAPT=$(ls $ANDROID_HOME/build-tools/*/aapt | sort -V | tail -1)
-          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release-unsigned.apk; do
+          set -euo pipefail
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          AAPT="${BT}aapt"
+          SIGNER="${BT}apksigner"
+          for apk in app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/*.apk; do
             echo "== $apk"
             stat -c 'bytes=%s' "$apk"
             sha256sum "$apk"
@@ -55,12 +79,16 @@ jobs:
           done
           "$AAPT" dump badging app/build/outputs/apk/debug/app-debug.apk | grep -q "native-code:.*arm64-v8a"
           "$AAPT" dump xmltree app/build/outputs/apk/debug/app-debug.apk AndroidManifest.xml | grep -A0 allowBackup
+          if [ "${{ steps.keystore.outputs.signed }}" = "true" ]; then
+            "$SIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk | tee /tmp/release-certs.txt
+            grep -q "74e8ddb446ff9d8b98a80f271e848c950239ab4e4ff109f4c514355d0ea60683" /tmp/release-certs.txt
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: source-music-android-apks
           path: |
             source-music-android/app/build/outputs/apk/debug/app-debug.apk
-            source-music-android/app/build/outputs/apk/release/app-release-unsigned.apk
+            source-music-android/app/build/outputs/apk/release/*.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -108,6 +136,36 @@ jobs:
         with:
           name: android-instrumented-results
           path: source-music-android/app/build/outputs/androidTest-results/
+
+  release:
+    name: Publish signed release APK
+    needs: [build-and-test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-music-android-apks
+          path: apks
+      - name: Publish APK as plain download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SRC="$(find apks -type f -name 'app-release.apk' | head -1)"
+          if [ -z "$SRC" ]; then
+            echo "::error::No signed release APK found. Set the shared signing secrets first."
+            exit 1
+          fi
+          TAG="$GITHUB_REF_NAME"
+          OUT="SourceMusic-${TAG}.apk"
+          cp "$SRC" "$OUT"
+          sha256sum "$OUT"
+          gh release create "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Source Music ${TAG#v}" \
+            --notes "Signed with the shared Source ecosystem release key (certificate SHA-256 74e8ddb4...0683). If a debug build is installed, uninstall it first; Android refuses a signed install over a debug key. Saved library, settings and lock code are kept on update; uninstalling deletes local data."
 
   play-internal:
     name: Play Console internal track (guarded)

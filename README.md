@@ -78,14 +78,21 @@ Android:
 cd source-music-android
 ./gradlew testDebugUnitTest assembleDebug assembleRelease
 ```
-Release builds are never debug-signed. CI builds a signed Play bundle only when keystore/Play secrets exist;
-local release output is unsigned unless `keystore.properties` is present.
+Release builds are never debug-signed. CI signs release builds with the shared Source ecosystem release key
+(certificate SHA-256 `74e8ddb4…0683`, the same key as Source-Hub, SourceBots, Great Source AI and Source Reader
+AI) when the repository secrets `SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and
+`SIGNING_KEY_PASSWORD` exist. For a local signed release, export `SIGNING_KEYSTORE` (path to the `.jks`),
+`SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD`, or add a git-ignored
+`keystore.properties`. Without a key the release APK is unsigned. Pushing a tag such as `v0.3.0` publishes the
+signed APK on the Releases page. CI builds a signed Play bundle only when Play secrets exist.
 
 ## Install on Android
-The debug APK is `source-music-android/app/build/outputs/apk/debug/app-debug.apk`. It is signed with the Android
-debug key, so you can install it directly on a tablet (Android 7.0 or newer). Enable "Install unknown apps" for
-your file manager, tap the APK, and allow the install. It is not a Play Store build and has not been checked on a
-real tablet yet. Do not use it for payments or store upload.
+The signed release APK is `SourceMusic-v0.3.0.apk` on the Releases page. Download it on the tablet, enable
+"Install unknown apps" for your browser or file manager, tap the APK, and allow the install. Remove any debug
+install first: Android will refuse the signed release over the debug key. The debug APK is
+`source-music-android/app/build/outputs/apk/debug/app-debug.apk`. It uses the Android debug key and is not a
+Play Store build. Neither APK has been checked on a real tablet yet. Do not use the debug APK for payments or
+store upload.
 
 iOS (macOS with Xcode 16):
 ```
