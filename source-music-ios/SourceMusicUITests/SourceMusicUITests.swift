@@ -21,7 +21,9 @@ final class SourceMusicUITests: XCTestCase {
 
     private func unlock() {
         tapCode("0110")
-        XCTAssertTrue(app.buttons["go_search"].waitForExistence(timeout: 10))
+        // The menu button is in the top bar of every unlocked screen. "go_search" only
+        // exists on an empty Now Playing, so it cannot be used after a relock while a track is loaded.
+        XCTAssertTrue(app.buttons["menu_button"].waitForExistence(timeout: 10))
     }
 
     private func waitLabel(_ element: XCUIElement, _ text: String, timeout: TimeInterval = 10) -> Bool {
