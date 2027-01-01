@@ -41,8 +41,8 @@ jobs:
             echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
             echo "signed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Shared release signing secrets are not set; the release APK will be unsigned."
+            echo "::error::Shared release signing secrets are missing (SIGNING_KEYSTORE_B64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS, SIGNING_KEY_PASSWORD)."
+            exit 1
           fi
       - name: Unit + Compose round-trip tests (Robolectric), assembleDebug, assembleRelease (R8)
         env:

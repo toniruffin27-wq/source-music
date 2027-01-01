@@ -27,6 +27,7 @@ val signingStoreFile = signingValue("SIGNING_KEYSTORE", "storeFile")
 val signingStorePassword = signingValue("SIGNING_STORE_PASSWORD", "storePassword")
 val signingKeyAlias = signingValue("SIGNING_KEY_ALIAS", "keyAlias")
 val signingKeyPassword = signingValue("SIGNING_KEY_PASSWORD", "keyPassword") ?: signingStorePassword
+val hasReleaseSigning = listOf(signingStoreFile, signingStorePassword, signingKeyAlias, signingKeyPassword).all { !it.isNullOrBlank() }
 
 android {
     namespace = "com.sourcemusic.app"
@@ -46,9 +47,9 @@ android {
     }
 
     signingConfigs {
-        if (signingStoreFile != null) {
+        if (hasReleaseSigning) {
             create("release") {
-                storeFile = rootProject.file(signingStoreFile)
+                storeFile = rootProject.file(signingStoreFile!!)
                 storePassword = signingStorePassword
                 keyAlias = signingKeyAlias
                 keyPassword = signingKeyPassword
@@ -61,7 +62,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfigs.findByName("release")?.let { signingConfig = it }
+            if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -148,6 +149,17 @@ val prepareRobolectricJars by tasks.registering(Copy::class) {
     from(robolectricSdk35)
     into(layout.buildDirectory.dir("robolectric-jars"))
 }
+// A release build must fail clearly when signing secrets are absent.
+gradle.taskGraph.whenReady {
+    val wantsRelease = allTasks.any { task ->
+        task.project == project && task.name.contains("release", ignoreCase = true) &&
+            listOf("assemble", "bundle", "package", "sign").any { task.name.contains(it, ignoreCase = true) }
+    }
+    if (wantsRelease && !hasReleaseSigning) {
+        throw GradleException("Release signing secrets are missing. Set SIGNING_KEYSTORE, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS and SIGNING_KEY_PASSWORD.")
+    }
+}
+
 tasks.withType<Test>().configureEach {
     dependsOn(prepareRobolectricJars)
     systemProperty("robolectric.offline", "true")
