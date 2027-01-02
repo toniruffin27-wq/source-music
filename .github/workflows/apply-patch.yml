@@ -34,7 +34,6 @@ jobs:
           git apply --check /tmp/update.patch
           git apply /tmp/update.patch
           if [ -n "$PDF_URL" ]; then curl -fsSL --retry 5 --retry-delay 3 "$PDF_URL" -o SOURCE-APPS-MANUAL.pdf; fi
-          rm -f .github/workflows/apply-patch.yml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
