@@ -2,6 +2,11 @@
 -keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 -renamesourcefileattribute SourceFile
 
+# Native audio extraction + FFmpeg (GPL-3.0; see LICENSE and legal/THIRD_PARTY_TERMS.md)
+-keep class com.yausername.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-dontwarn com.fasterxml.jackson.**
+
 # Domain models: keep names stable for crash reports
 -keep class com.sourcemusic.app.model.** { *; }
 

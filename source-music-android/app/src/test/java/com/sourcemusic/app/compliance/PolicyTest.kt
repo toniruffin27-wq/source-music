@@ -8,11 +8,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PolicyTest {
-    @Test fun youTubeMusicIsTheOnlySource() {
+    @Test fun youTubeMusicIsTheOnlySourceAndOfflineSavingIsAllowed() {
         assertEquals(listOf(MusicSource.YOUTUBE), MusicSource.entries)
         assertEquals(MusicSource.YOUTUBE, MusicSource.DEFAULT)
         assertEquals("YouTube Music", MusicSource.YOUTUBE.label)
-        assertFalse(MusicSource.YOUTUBE.offlineAllowed)
+        assertTrue(MusicSource.YOUTUBE.offlineAllowed)
     }
 
     @Test fun youTubePlayerIsAtLeast200dp() {
@@ -21,24 +21,25 @@ class PolicyTest {
         assertTrue(Policy.YOUTUBE_PINNED_PLAYER_DP >= Policy.YOUTUBE_MIN_PLAYER_DP)
     }
 
-    @Test fun youTubeLimitsAreHonestAndBackgroundPauseEnforced() {
-        assertFalse(Policy.YOUTUBE_OFFLINE_ALLOWED)
-        assertTrue(Policy.YOUTUBE_PAUSE_IN_BACKGROUND)
+    @Test fun youTubePolicyAllowsNativeAudioWithEmbeddedFallback() {
+        assertTrue(Policy.YOUTUBE_OFFLINE_ALLOWED)
+        assertFalse(Policy.YOUTUBE_PAUSE_IN_BACKGROUND)
         assertEquals(Policy.YOUTUBE_NOTICE, MusicSource.YOUTUBE.policyNotice)
-        assertEquals("YouTube Music controls downloads; saved items stay in your library.", Policy.YOUTUBE_EMPTY)
-        assertEquals("Saved in library (not downloadable)", Policy.SAVED_IN_LIBRARY)
-        assertEquals("Save for Offline", Policy.SAVE_FOR_OFFLINE)
+        assertEquals("No saved songs yet. Save a song for offline listening.", Policy.YOUTUBE_EMPTY)
+        assertEquals("Saved for offline", Policy.SAVED_IN_LIBRARY)
+        assertEquals("Save for offline", Policy.SAVE_FOR_OFFLINE)
         assertEquals("Save for offline is off in Settings.", Policy.SAVE_OFFLINE_OFF)
-        assertTrue(Policy.YOUTUBE_NOTICE.contains("YouTube Music controls downloads"))
-        assertTrue(Policy.YOUTUBE_NOTICE.contains("no cached downloads"))
+        assertTrue(Policy.YOUTUBE_NOTICE.contains("native audio"))
+        assertTrue(Policy.YOUTUBE_NOTICE.contains("Respect YouTube's Terms"))
     }
 
-    @Test fun savingCreatesLibraryBookmarkAndNeverClaimsDownload() {
+    @Test fun notesDescribeBookmarksAndRealOfflineFiles() {
         val t = TestFixtures.tracks[0]
         assertTrue(t.canSaveToLibrary)
         assertEquals(Policy.YOUTUBE_NOTICE, Policy.note(t, saved = false))
-        assertEquals(Policy.SAVED_IN_LIBRARY, Policy.note(t, saved = true))
-        assertEquals(Policy.LEGACY_OFFLINE_NOTE, Policy.note(t.copy(localPath = "/tmp/a.mp3"), saved = true))
+        assertEquals("Saved in library. Tap Save for offline to download the audio.", Policy.note(t, saved = true))
+        assertEquals(Policy.DOWNLOADED_NOTE, Policy.note(t.copy(localPath = "/tmp/a.m4a"), saved = true))
+        assertEquals(Policy.CLOUD_NOTE, Policy.note(t.copy(localPath = "/tmp/a.m4a", cloudBacked = true), saved = true))
     }
 
     @Test fun embedUsesOfficialIFramePlayerOnly() {

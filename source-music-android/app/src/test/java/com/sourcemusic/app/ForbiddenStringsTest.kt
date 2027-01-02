@@ -4,13 +4,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** The repo must contain no stream-extraction tools, no removed provider, and no assistant branding. */
+/** The repo must contain no removed music provider or assistant branding. Native audio extraction is intentional. */
 class ForbiddenStringsTest {
     private val banned = listOf(
-        "yt" + "-dlp", "youtube" + "-dl", "7" + "digital", "seven" + "digital", "massive" + "music",
+        "7" + "digital", "seven" + "digital", "massive" + "music",
         "gr" + "ok", "x" + "ai",
     )
-    private val exts = setOf("kt", "kts", "swift", "md", "yml", "yaml", "xml", "xcconfig", "pro", "properties", "json", "html")
+    private val exts = setOf("kt", "kts", "swift", "md", "yml", "yaml", "xml", "xcconfig", "pro", "properties", "json", "html", "js")
 
     @Test fun noBannedStringsAnywhereInTheRepo() {
         var root = File(System.getProperty("user.dir")!!).absoluteFile
@@ -19,7 +19,7 @@ class ForbiddenStringsTest {
         val hits = mutableListOf<String>()
         var scanned = 0
         root.walkTopDown()
-            .onEnter { it.name !in setOf(".git", "build", ".gradle", "DerivedData", ".idea") }
+            .onEnter { it.name !in setOf(".git", "build", ".gradle", "DerivedData", ".idea", "node_modules") }
             .filter { it.isFile && it.extension in exts }
             .forEach { f ->
                 scanned++

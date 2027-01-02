@@ -6,8 +6,8 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,20 +15,23 @@ import com.sourcemusic.app.AppContainer
 import com.sourcemusic.app.FakePlaybackEngine
 import com.sourcemusic.app.TestFixtures
 import com.sourcemusic.app.compliance.Policy
+import com.sourcemusic.app.player.PlaybackMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import java.io.File
 
 /**
- * Compose round trips on the JVM (Robolectric): lock, YouTube Music search/play, saved library bookmark,
- * sidebar lock, and settings.
+ * Compose round trips on the JVM (Robolectric): lock, YouTube Music search/native playback,
+ * real offline download, queue, sidebar lock, and settings.
  */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w411dp-h891dp-xxhdpi")
@@ -63,32 +66,42 @@ class SourceMusicUiTest {
         compose.onNodeWithTag("lock_screen").assertIsDisplayed()
         unlock()
         compose.onNodeWithTag("now_title").assertTextEquals("Nothing playing yet")
-        compose.onNodeWithText(Policy.YOUTUBE_EMPTY).assertIsDisplayed()
+        compose.onNodeWithTag("now_title").assertIsDisplayed()
     }
 
-    @Test fun youTubeSearchPlaysInOfficialPlayerAndSavesLibraryBookmark() {
+    @Test fun youTubeSearchPlaysNativeAudioAndDownloadsRealFile() {
         launch(); unlock()
         openSearchWithResults()
         compose.onNodeWithTag("track_YOUTUBE:yt1").assertIsDisplayed().performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("youtube_player").assertIsDisplayed()
         compose.onNodeWithTag("now_title").assertTextEquals("Golden Hour")
+        compose.waitForIdle()
         compose.onNodeWithTag("save_offline").assertIsEnabled()
         compose.onNodeWithTag("save_offline").assertTextEquals(Policy.SAVE_FOR_OFFLINE)
         compose.onNodeWithTag("policy_note").assertTextEquals(Policy.YOUTUBE_NOTICE)
 
+        compose.onNodeWithTag("watch_video").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("youtube_player").assertIsDisplayed()
+        compose.onNodeWithTag("audio_only").performClick()
+        compose.waitForIdle()
+
         compose.onNodeWithTag("save_offline").performClick()
-        compose.waitUntil(timeoutMillis = 3_000) { container.controller.offline.tracks.value.size == 1 }
+        compose.waitUntil(timeoutMillis = 3_000) {
+            container.controller.offline.tracks.value.any { it.localPath != null }
+        }
         compose.waitForIdle()
         compose.onNodeWithTag("save_offline").assertTextEquals(Policy.SAVED_IN_LIBRARY + " ✓")
-        compose.onNodeWithTag("policy_note").assertTextEquals(Policy.SAVED_IN_LIBRARY)
-        assertTrue(container.controller.offline.tracks.value.single().localPath == null)
-        assertTrue(engine.played.isEmpty())
+        compose.onNodeWithTag("policy_note").assertTextEquals(Policy.DOWNLOADED_NOTE)
+        val saved = container.controller.offline.tracks.value.single()
+        assertNotNull(saved.localPath)
+        assertTrue(File(saved.localPath!!).exists())
+        assertTrue(engine.played.any { it.startsWith("file:") })
 
         compose.onNodeWithTag("menu_button").performClick()
         compose.onNodeWithTag("nav_OFFLINE").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
-        compose.onNodeWithTag("offline_badge").assertTextEquals(Policy.YOUTUBE_EMPTY)
+        compose.onNodeWithTag("offline_badge").assertTextContains("Saved / Offline", substring = true)
         compose.onNodeWithTag("track_YOUTUBE:yt1").assertIsDisplayed()
     }
 
@@ -103,47 +116,55 @@ class SourceMusicUiTest {
         compose.onNodeWithTag("play_pause").assertIsDisplayed()
     }
 
-    @Test fun lockFromSidebarPausesYouTubeAndRelocks() {
+    @Test fun lockFromSidebarRelocksAndKeepsBackgroundAudio() {
         launch(); unlock()
         openSearchWithResults()
         compose.onNodeWithTag("track_YOUTUBE:yt1").performClick()
         compose.waitForIdle()
+        compose.waitUntil(timeoutMillis = 3_000) { container.controller.nowPlaying.value.mode == PlaybackMode.NATIVE }
         compose.onNodeWithTag("menu_button").performClick()
         compose.onNodeWithTag("nav_LOCK").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("lock_screen").assertIsDisplayed()
-        assertFalse(container.controller.nowPlaying.value.isPlaying)
+        assertTrue(container.controller.nowPlaying.value.isPlaying)
         unlock()
         compose.onNodeWithTag("now_title").assertIsDisplayed()
     }
 
-    @Test fun settingsShowsYouTubeAndEcosystemFields() {
+    @Test fun settingsShowsYouTubePlaybackAiRoomCloudAndEcosystemFields() {
         launch(); unlock()
         compose.onNodeWithTag("menu_button").performClick()
         compose.onNodeWithTag("nav_SETTINGS").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         compose.onNodeWithTag("key_youtube").assertIsDisplayed()
-        compose.onNodeWithTag("key_github").assertIsDisplayed()
-        compose.onNodeWithTag("save_keys").assertIsDisplayed()
-        compose.onNodeWithTag("setting_play_background").assertIsDisplayed()
+        compose.onNodeWithTag("key_github").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("setting_play_background").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("setting_save_offline").assertIsDisplayed()
-        assertFalse(container.settings.playInBackground)
+        assertTrue(container.settings.playInBackground)
         assertTrue(container.settings.saveForOffline)
         compose.onNodeWithTag("setting_play_background").performClick()
         compose.onNodeWithTag("setting_save_offline").performClick()
         compose.waitForIdle()
-        assertTrue(container.settings.playInBackground)
+        assertFalse(container.settings.playInBackground)
         assertFalse(container.settings.saveForOffline)
+
+        compose.onNodeWithTag("setting_save_offline").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("key_ai").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("key_audd").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("cloud_url").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("setting_queue_limit").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("save_keys").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun backgroundSettingKeepsYouTubePlayingOnLock() {
+    @Test fun backgroundSettingOffPausesWhenLocked() {
         launch(); unlock()
-        container.settings.playInBackground = true
+        container.settings.playInBackground = false
         openSearchWithResults()
         compose.onNodeWithTag("track_YOUTUBE:yt1").performClick()
         compose.waitForIdle()
+        compose.waitUntil(timeoutMillis = 3_000) { container.controller.nowPlaying.value.mode == PlaybackMode.NATIVE }
         compose.onNodeWithTag("menu_button").performClick()
         compose.onNodeWithTag("nav_LOCK").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("lock_screen").assertIsDisplayed()
-        assertTrue(container.controller.nowPlaying.value.isPlaying)
+        assertFalse(container.controller.nowPlaying.value.isPlaying)
     }
 }

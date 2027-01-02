@@ -37,8 +37,8 @@ android {
         applicationId = "com.sourcemusic.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "SENTRY_DSN", "\"${cfg("SENTRY_DSN")}\"")
         // Optional build-time default for YouTube search (CI secret; blank when unset).
@@ -102,14 +102,18 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
-    // Native playback for legacy offline files. YouTube Music plays in the visible official IFrame Player.
+    // Native playback engine with Media3 ExoPlayer. The official IFrame Player is the fallback.
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.5.1")
     implementation("androidx.media3:media3-datasource:1.5.1")
     // MediaSession + media-style notification controls.
     implementation("androidx.media:media:1.7.0")
 
-    // Encrypted key and GitHub PAT storage
+    // Native audio extraction + FFmpeg (GPL-3.0; see LICENSE and legal/THIRD_PARTY_TERMS.md).
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
+
+    // Encrypted key, PAT, AI, AudD and backup-code storage
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 
     // Network + images

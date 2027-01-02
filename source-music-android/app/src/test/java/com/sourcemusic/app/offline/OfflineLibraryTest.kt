@@ -1,6 +1,7 @@
 package com.sourcemusic.app.offline
 
 import com.sourcemusic.app.TestFixtures
+import com.sourcemusic.app.model.Track
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,7 +19,7 @@ class OfflineLibraryTest {
         val dir = tmp.newFolder()
         val lib = OfflineLibrary(dir)
         val saved = lib.save(TestFixtures.tracks[0])
-        assertNull("new saves must not claim a downloaded file", saved.localPath)
+        assertNull("a bookmark without a file must not claim to be downloaded", saved.localPath)
         assertFalse(dir.walkTopDown().any { it.isFile && it.extension == "mp3" })
         assertEquals(1, lib.tracks.value.size)
 
@@ -34,6 +35,37 @@ class OfflineLibraryTest {
         lib.save(TestFixtures.tracks[0])
         lib.save(TestFixtures.tracks[0])
         assertEquals(1, lib.tracks.value.size)
+    }
+
+    @Test fun savesDownloadedFileAndMarksCloudBackup() {
+        val dir = tmp.newFolder()
+        val lib = OfflineLibrary(dir)
+        val file = File(dir, "yt_yt1.m4a").apply { writeBytes(ByteArray(4096)) }
+        val saved = lib.save(TestFixtures.tracks[0].copy(localPath = file.absolutePath))
+        assertEquals(file.absolutePath, saved.localPath)
+        assertTrue(saved.isLocalAudioFile)
+        assertEquals(4096L, lib.deviceBytes())
+        lib.markCloudBacked(setOf(saved.key))
+        assertTrue(OfflineLibrary(dir).tracks.value.single().cloudBacked)
+    }
+
+    @Test fun importTracksIgnoresMissingLocalPaths() {
+        val lib = OfflineLibrary(tmp.newFolder())
+        val added = lib.importTracks(listOf(TestFixtures.tracks[0].copy(localPath = "/missing/file.m4a")))
+        assertEquals(1, added)
+        assertNull(lib.tracks.value.single().localPath)
+    }
+
+    @Test fun migratesLegacyFolderAudioFiles() {
+        val root = tmp.newFolder()
+        val legacyDir = File(root, "downloads").apply { mkdirs() }
+        val old = File(legacyDir, "OldSong_abcdefghijk.mp3").apply { writeBytes(ByteArray(512)) }
+        val lib = OfflineLibrary(File(root, "offline"))
+        assertEquals(1, lib.migrateLegacyFolders(listOf(legacyDir)))
+        val migrated = lib.tracks.value.single()
+        assertEquals(old.absolutePath, migrated.localPath)
+        assertTrue(migrated.isLocalAudioFile)
+        assertEquals(0, lib.migrateLegacyFolders(listOf(legacyDir)))
     }
 
     @Test fun preservesLegacyOfflineFileAndRemovesItOnExplicitRemove() {

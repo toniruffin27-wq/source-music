@@ -1,28 +1,46 @@
 # Source Music privacy policy
 
-Source Music is a single-user app. It has no accounts, ads, analytics, or tracking.
+Source Music keeps your music library, downloaded audio, playlists, recent plays and saved searches on
+your device by default. There are no accounts, ads or analytics SDKs.
 
-## Data kept on this device
-- Search queries and results are shown in the app. Search uses the optional YouTube Data API key you enter.
-- Saved library bookmarks live in app-private storage (Android app sandbox, no backup; iOS app container with
-  Data Protection and excluded from backup). Legacy offline files stay in app-private storage until you remove
-  them.
-- The 0110 lock code is kept only as a salted SHA-256 hash. Failed attempts and the lockout deadline are stored
-  locally so a restart does not reset them.
-- API keys and a GitHub PAT you enter are stored encrypted on this device (Android Keystore-backed encrypted
-  preferences; iOS Keychain) and are sent only to the service they belong to: Google for YouTube search, GitHub
-  for issue reporting.
+## What stays on the device
 
-## Issue reports
-When you add a GitHub PAT, runtime issues are sent as IssueEvents to the private Source-Hub GitHub Issues queue.
-Each event contains the app version, severity, category, code, a short message, a stack trace and context such
-as the screen and operation. Tokens, PATs, email addresses and document/text content are redacted or never
-included. Without a PAT, events stay in a local outbox and are not sent.
+- Downloaded audio files, the offline library, playlists, recent plays, saved searches, playback
+  settings and AI options are stored in app-private storage.
+- Lock attempts, the lockout deadline and the 0110 lock stay on the device.
+- API keys, the GitHub token, the AudD token and the backup code are stored with Android Keystore
+  encryption on Android and in the Keychain on iOS. They are never logged.
+- Issue reports stay in a local outbox until a GitHub token is available.
 
-## Network
-All remote calls use HTTPS. Cleartext is allowed only for loopback (`127.0.0.1`, `localhost`) so local tests and
-local models keep working. Playback uses the official embedded YouTube IFrame Player; no stream extraction is
-used.
+## What leaves the device, and only when you use that feature
 
-## Contact
-This is a personal app for Kate. There is no third-party data sale or sharing.
+- **YouTube:** search text and video or playlist ids go to YouTube Data API v3 and YouTube over HTTPS.
+- **Native audio engine:** the video id is used to fetch audio from YouTube Music over HTTPS for
+  playback or an offline save.
+- **AI assistant:** your message, and a picture only when you attach one, goes to the HTTPS endpoint
+  you configure. No prompt is sent when no endpoint is set.
+- **Room Listen:** a 10-second microphone clip goes to AudD over HTTPS only after you tap Listen. The
+  app asks for microphone permission first. The clip is not kept by the app after the request.
+- **Cloud backup:** library metadata, playlists, recent plays and saved searches go to the HTTPS
+  Worker URL you configure. Audio files are not uploaded. The backup code travels only in the
+  `X-Backup-Key` header; the Worker hashes it and does not store it.
+- **Issue reports:** a redacted error report goes to GitHub Issues for `toniruffin27-wq/Source-Hub`
+  when a GitHub token is available. Messages, prompts, document content and secrets are not included.
+- **Linked GitHub token:** with your permission, Source Music asks a sibling Source app on the same
+  device for its saved GitHub token through a cert-pinned provider. The token is used in memory and
+  is not written to Source Music storage.
+
+## Your choices
+
+- Keep the AI endpoint, AudD token, GitHub token and backup URL blank to keep those features local.
+- Deny microphone permission; Room Listen disables recording and shows a message.
+- Use the same backup code on your own tablets to move metadata. Delete the Worker or its KV data to
+  remove cloud snapshots.
+- Removing a downloaded track deletes its audio file. Uninstalling the app deletes all local data.
+  Export or back up first if you may want it again.
+
+## Permissions
+
+Android asks for internet access, network state, foreground media playback, notifications (Android
+13+), wake lock and microphone. It does not request broad storage access. Cleartext traffic is blocked
+except for local loopback.

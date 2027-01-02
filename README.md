@@ -1,108 +1,89 @@
-# Source Music 0.3.0
+# Source Music 0.4.0
 
-A single-user music app for Kate in the Source family look (gold, champagne, peach, sacred geometry).
+Source Music is the main app of the Source family. It is a single-user music app for Kate with the
+Source look: matte gold, champagne, peach and fine-line sacred geometry.
 
-- **Android**: Kotlin + Jetpack Compose + Media3 ExoPlayer + MediaSession (`source-music-android/`)
-- **iOS**: Swift + SwiftUI + AVPlayer + WKWebView + MediaPlayer (`source-music-ios/`)
+- **Android (main):** Kotlin, Jetpack Compose, Media3, MediaSession. Package `com.sourcemusic.app`.
+- **Version:** 0.4.0, version code 4.
+- **iOS companion:** Swift, SwiftUI, AVPlayer, WKWebView, MediaPlayer (`source-music-ios/`).
+- **License:** GPL-3.0. See [LICENSE](LICENSE) and [legal/THIRD_PARTY_TERMS.md](legal/THIRD_PARTY_TERMS.md).
 
-Status: Android unit, Compose, and build checks pass. iOS tests run in GitHub Actions on a Mac runner.
-**UNTESTED on a real phone or tablet.** Use [HARDWARE-TEST-CHECKLIST.md](HARDWARE-TEST-CHECKLIST.md) before
-calling a release finished.
+Status: Android JVM and Compose tests pass, and the debug and release builds complete in CI.
+**Not yet signed off on a physical tablet.** Use [HARDWARE-TEST-CHECKLIST.md](HARDWARE-TEST-CHECKLIST.md)
+before calling a build device-verified.
 
-## One source: YouTube Music
+## What the Android app does
 
-Source Music is **YouTube Music only**. There are no other music providers, demo tracks, or third-party catalogs.
+- **YouTube Music:** Search YouTube Music with an optional YouTube Data API v3 key, paste a link or an
+  11-character video id, open playlists, and load more results. Playback uses the native audio engine
+  (youtubedl-android with FFmpeg, GPL-3.0). If extraction fails, the app falls back to the visible
+  official YouTube IFrame Player. You can switch between audio-only and video mode on Now Playing.
+- **Background playback:** On by default. A foreground `PlaybackService` with a MediaSession keeps audio
+  playing, shows notification controls, handles audio focus, ducks on short interruptions and pauses when
+  headphones are unplugged.
+- **Downloads and offline library:** Save a track offline to download its audio into app storage. Offline
+  tracks play with no network. Old downloads from 0.3.0 migrate into the new library. Bookmark-only items
+  stay clearly marked and need a download to play offline.
+- **Queue, playlists and history:** Play next, reorder the queue, limit the queue to 20 to 50 tracks, turn
+  on auto-radio for similar songs, auto-download the next 10 queue items, create and edit playlists, and
+  reopen recent plays and saved searches.
+- **AI assistant:** Chat about music, attach a picture, ask for song options, and match a described mood
+  to tracks in your library. Add your own HTTPS AI endpoint and API key in Settings. No AI key is bundled.
+- **Room Listen:** Record a 10-second microphone clip when you tap Listen and identify the song through
+  AudD. Add a free AudD token in Settings. The clip is sent only after you tap Listen.
+- **Cloud backup:** Back up library metadata, playlists, history and saved searches to your own HTTPS
+  backup Worker. Restore them on another tablet. Audio files stay on the device and are never uploaded.
+  The Worker code is in [source-music-backend](source-music-backend/README.md).
+- **Source ecosystem:** Issue reports go to the Source Hub queue. The app links a GitHub token
+  automatically from Source Hub, Great Source AI or SourceBots, or uses a token saved in Settings.
+  Great Source AI can send song requests to Source Music with `com.sourcemusic.app` as the target.
+- **Lock and privacy:** The app opens on the gold-trimmed `0110` pad. Five wrong tries give a 30-second
+  lockout that doubles up to 15 minutes and survives restart. Keys are stored with Android Keystore
+  encryption on Android or the Keychain on iOS. The manifest requests no broad storage permission and
+  allows cleartext traffic only for loopback.
 
-| Path | How it works |
-|---|---|
-| Search (optional) | YouTube Data API v3 (`10,000` units/day free; a search costs `100`). A free key in Settings enables in-app search. Playback and the saved library work without paid keys. |
-| Playback | The official embedded YouTube **IFrame Player** in a WebView that is always at least 200×200 dp/pt and visible. No stream extraction, no ad changes. |
-| Saved library | Use **Save for Offline** on Now Playing or turn it off in **Settings → Playback & Offline**. YouTube Music controls downloads, so the app says **"Saved in library (not downloadable)"** and never fakes a download. |
-| Legacy offline files | Files saved by older app versions stay in app-private storage and remain playable on Android/iOS. Removing an item deletes its file only on explicit user action. |
+## Android build and test
 
-### Honest limits
-- **Settings → Playback & Offline** has **Play in background** (off by default). When it is on, Source Music does
-  not pause the embedded player when the app leaves the foreground or locks. YouTube may still pause playback.
-  Legacy local files always continue in the background.
-- On Android, a foreground `PlaybackService` with a MediaSession keeps the process alive, shows notification
-  controls, requests audio focus, ducks on transient focus loss, and pauses on headphone unplug. It does **not**
-  bypass YouTube restrictions.
-- On iOS, lock-screen / Control Center controls and background audio are wired for allowed legacy local audio.
-  YouTube playback pauses when the scene is inactive unless **Play in background** is on.
+Use JDK 17 and Android SDK Platform 35 with build-tools 35.0.0. From `source-music-android/`:
 
-### No-key behavior
-- No developer key is needed to play: paste any YouTube Music / YouTube link or 11-character video id into
-  Search and it plays in the official embedded player.
-- Without a YouTube Data API key, text search shows a clear message and does not make a network call.
-- No paid API keys are required anywhere.
-
-## Saved library
-Saved items are listed under **Saved / Offline**. Tap **Save for Offline** on Now Playing. The switch
-**Save for offline** in **Settings → Playback & Offline** can turn saving off. The screen explains:
-"Saved items are library bookmarks because YouTube Music controls downloads. Legacy offline files stay playable;
-nothing is faked as a download."
-
-## Lock
-The app opens on the gold-trimmed `0110` code pad (also "Lock App" in the sidebar). Only a salted SHA-256 of
-the code ships. Failed attempts and the lockout deadline are persisted on device and survive restart/reboot.
-5 wrong tries = 30 seconds, then 60s, 120s, 240s, 480s, capped at 15 minutes. Saved music is never wiped by a lock.
-
-## Notifications
-One helper (`EcoNotify`) owns channels:
-- `source_status` — default importance, saves and finishes
-- `ecosystem_issues` — high importance, warnings and errors
-- `playback` — low importance, media controls
-
-Android 13+ asks for notification permission once with a clear reason; core features still work if denied.
-
-## Issue reporting (zero-cost ecosystem bus)
-Optional GitHub PAT in **Settings & Ecosystem** (Android: Keystore-backed encrypted preferences; iOS: Keychain).
-Use a fine-grained PAT for `toniruffin27-wq` with **Issues read/write** on `Source-Hub` only. Never use a password,
-never log the token. Issues are emitted as `IssueEvent` JSON to GitHub Issues labelled
-`issue-event`, `app:source_music`, `severity:<level>` on `toniruffin27-wq/Source-Hub`.
-
-When a PAT or network is missing, events stay in a local outbox and retry after 1m, 5m, 15m, 1h. The app shows
-one local warning per fingerprint. Messages and stack traces are redacted for tokens, PATs, and emails before
-they leave the device. Shared schemas live in `docs/ecosystem/schemas.json`.
-
-## Security
-- All remote traffic is HTTPS. Cleartext is permitted only for `127.0.0.1` and `localhost` (local testing).
-- Android manifest permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`,
-  `FOREGROUND_SERVICE_MEDIA_PLAYBACK`, `POST_NOTIFICATIONS`, `WAKE_LOCK`. No storage permissions.
-- iOS has no third-party API keys except the optional YouTube search key and GitHub PAT.
-- API keys and PAT are never written to source, Gradle files, logs, or notifications.
-
-## Build and test
-Android:
+```sh
+./gradlew --no-daemon testDebugUnitTest
+./gradlew --no-daemon assembleDebug
 ```
-cd source-music-android
-./gradlew testDebugUnitTest assembleDebug assembleRelease
-```
-Release builds are never debug-signed. CI signs release builds with the shared Source ecosystem release key
-(certificate SHA-256 `74e8ddb4…0683`, the same key as Source-Hub, SourceBots, Great Source AI and Source Reader
-AI) when the repository secrets `SIGNING_KEYSTORE_B64`, `SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and
-`SIGNING_KEY_PASSWORD` exist. For a local signed release, export `SIGNING_KEYSTORE` (path to the `.jks`),
-`SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS` and `SIGNING_KEY_PASSWORD`, or add a git-ignored
-`keystore.properties`. Without a key the release APK is unsigned. Pushing a tag such as `v0.3.0` publishes the
-signed APK on the Releases page. CI builds a signed Play bundle only when Play secrets exist.
 
-## Install on Android
-The signed release APK is `SourceMusic-v0.3.0.apk` on the Releases page. Download it on the tablet, enable
-"Install unknown apps" for your browser or file manager, tap the APK, and allow the install. Remove any debug
-install first: Android will refuse the signed release over the debug key. The debug APK is
-`source-music-android/app/build/outputs/apk/debug/app-debug.apk`. It uses the Android debug key and is not a
-Play Store build. Neither APK has been checked on a real tablet yet. Do not use the debug APK for payments or
-store upload.
+Release builds need the shared Source signing secrets (`SIGNING_KEYSTORE_B64`,
+`SIGNING_STORE_PASSWORD`, `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`). CI runs the tests, builds the
+debug and signed release APKs, checks the certificate and publishes a GitHub Release on tags such as
+`v0.4.0`.
 
-iOS (macOS with Xcode 16):
-```
-cd source-music-ios
-brew install xcodegen && xcodegen generate
-xcodebuild test -project SourceMusic.xcodeproj -scheme SourceMusic -destination 'platform=iOS Simulator,name=iPhone 16'
-```
-See `ARCHITECTURE.md` for the design and `legal/` for privacy and third-party terms.
+## Cloud backup Worker
 
-## License
-Source Music is under a personal-use license: see [LICENSE](LICENSE). Third-party components, YouTube API
-Services terms, and GitHub terms are in [legal/THIRD_PARTY_TERMS.md](legal/THIRD_PARTY_TERMS.md). The privacy
-policy is in [legal/PRIVACY_POLICY.md](legal/PRIVACY_POLICY.md).
+The Worker lives in [source-music-backend](source-music-backend/README.md). Create a Cloudflare KV
+namespace, put its ID in `wrangler.toml`, deploy with `npx wrangler deploy`, then paste the HTTPS Worker
+URL and a private backup code of 12 or more characters in Source Music Settings. The Worker hashes the
+code and stores one JSON snapshot per code. Audio is not included.
+
+## Honest limits
+
+- Native audio extraction depends on YouTube and the bundled engine. YouTube changes can break it;
+  the official IFrame Player fallback stays available. You must follow the YouTube Terms of Service.
+- The backup Worker is not hosted by the project. You deploy your own copy. If you forget the backup
+  code, the saved snapshot cannot be read.
+- AI features need your own endpoint and key. Room Listen needs your own AudD token and microphone
+  permission.
+- The cloud backup, AudD lookup, AI assistant, native extraction and background playback features have
+  automated tests, but they are not yet device-tested end to end.
+
+## iOS
+
+The iOS project is in `source-music-ios/`. It keeps YouTube search, the official embedded player,
+library bookmarks, legacy offline files, lock, notifications and ecosystem issue reporting. iOS tests
+run on macOS CI. This release focuses on Android; the iOS target version is 0.4.0 (build 4).
+
+## Docs and policies
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) — modules and data flow.
+- [HARDWARE-TEST-CHECKLIST.md](HARDWARE-TEST-CHECKLIST.md) — manual device checks.
+- [legal/THIRD_PARTY_TERMS.md](legal/THIRD_PARTY_TERMS.md) — licenses and service terms.
+- [legal/PRIVACY_POLICY.md](legal/PRIVACY_POLICY.md) — what stays on device and what leaves it.
+- [source-music-backend/README.md](source-music-backend/README.md) — cloud backup setup.

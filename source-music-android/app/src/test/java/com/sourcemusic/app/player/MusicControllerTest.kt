@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,14 +38,15 @@ class MusicControllerTest {
         catalog: TestFixtures.FakeCatalog = TestFixtures.FakeCatalog(),
         reporter: EcoIssueReporter? = null,
         settings: PlaybackSettings = InMemoryPlaybackSettings(),
+        extractor: TestFixtures.FakeAudioExtractor? = TestFixtures.FakeAudioExtractor(),
     ): AppContainer = TestFixtures.container(
         dir, engine,
         CoroutineScope(StandardTestDispatcher(testScheduler) + SupervisorJob()),
         StandardTestDispatcher(testScheduler),
-        catalog, reporter, settings,
+        catalog, reporter, settings, extractor,
     )
 
-    @Test fun greatSourceRequestWaitsThenResearchesPlaysAndSavesLibraryBookmark() = runTest {
+    @Test fun greatSourceRequestWaitsThenResearchesPlaysAndDownloadsOffline() = runTest {
         val engine = FakePlaybackEngine()
         val c = newContainer(engine).controller
         c.receiveSongRequest("Golden Hour", "Golden Hour", autoSave = true)
@@ -59,19 +61,20 @@ class MusicControllerTest {
         assertEquals(1, c.offline.tracks.value.size)
         val saved = c.offline.tracks.value.single()
         assertEquals("yt1", saved.id)
-        assertNull("saved request is a library bookmark only", saved.localPath)
-        assertTrue(c.notice.value!!.contains("Playing from Great Source AI"))
-        assertTrue(c.notice.value!!.contains("Saved in library (not downloadable)"))
-        assertTrue(engine.played.isEmpty())
+        assertNotNull("requested song is downloaded for offline use", saved.localPath)
+        assertTrue(File(saved.localPath!!).exists())
+        assertTrue(engine.played.any { it.startsWith("file:") })
     }
 
     @Test fun greatSourceRequestAcceptsYouTubeLinkWithoutSearchKey() = runTest {
-        val c = newContainer(FakePlaybackEngine()).controller
+        val engine = FakePlaybackEngine()
+        val c = newContainer(engine).controller
         c.receiveSongRequest("https://music.youtube.com/watch?v=abc12345678", "", autoSave = false)
         c.processPendingSongRequest(); advanceUntilIdle()
         assertEquals("abc12345678", c.nowPlaying.value.track?.youtubeVideoId)
         assertTrue(c.offline.tracks.value.isEmpty())
         assertNull(c.pendingSongRequest.value)
+        assertTrue(engine.played.any { it.contains("stream_abc12345678") })
     }
 
     @Test fun onlyYouTubeMusicCatalogIsUsed() = runTest {
@@ -83,7 +86,7 @@ class MusicControllerTest {
         assertEquals(MusicSource.YOUTUBE, c.search.value.results[0].source)
     }
 
-    @Test fun playingYouTubeMusicUsesOfficialPlayerNotNativeEngine() = runTest {
+    @Test fun playingYouTubeMusicUsesNativeEngineAndOfficialPlayerIsFallback() = runTest {
         val engine = FakePlaybackEngine()
         val c = newContainer(engine).controller
         c.search("golden"); advanceUntilIdle()
@@ -91,8 +94,26 @@ class MusicControllerTest {
         val now = c.nowPlaying.value
         assertTrue(now.isPlaying)
         assertEquals("yt1", now.track?.youtubeVideoId)
-        assertTrue("YouTube never goes through the native engine", engine.played.isEmpty())
+        assertEquals(PlaybackMode.NATIVE, now.mode)
+        assertTrue(engine.played.single().startsWith("file:"))
+        assertEquals(0, engine.stopCount)
+
+        c.playInIframe(); advanceUntilIdle()
         assertTrue(engine.stopCount >= 1)
+        assertEquals(PlaybackMode.IFRAME, c.nowPlaying.value.mode)
+        assertTrue(c.notice.value!!.contains("official YouTube player"))
+        c.onYouTubeProgress(5_000L, 180_000L)
+        assertEquals(5_000L, c.nowPlaying.value.positionMs)
+    }
+
+    @Test fun extractionFailureFallsBackToOfficialYouTubePlayer() = runTest {
+        val engine = FakePlaybackEngine()
+        val c = newContainer(engine, extractor = TestFixtures.FakeAudioExtractor(fail = true)).controller
+        c.play(TestFixtures.tracks, 0); advanceUntilIdle()
+        assertEquals(PlaybackMode.IFRAME, c.nowPlaying.value.mode)
+        assertTrue(c.nowPlaying.value.isPlaying)
+        assertTrue(c.notice.value!!.contains("official YouTube player"))
+        assertTrue(engine.played.isEmpty())
     }
 
     @Test fun onlyAnExplicitPickChangesTheTrack() = runTest {
@@ -106,9 +127,22 @@ class MusicControllerTest {
         assertEquals("yt2", c.nowPlaying.value.track?.id)
     }
 
-    @Test fun backgroundPausesYouTubeButKeepsLegacyLocalAudioPlaying() = runTest {
+    @Test fun staleExtractionNeverOverridesNewerSongSwitch() = runTest {
         val engine = FakePlaybackEngine()
         val c = newContainer(engine).controller
+        c.play(TestFixtures.tracks, 0)
+        c.play(TestFixtures.tracks, 1)
+        advanceUntilIdle()
+        assertEquals("yt2", c.nowPlaying.value.track?.id)
+        assertEquals(PlaybackMode.NATIVE, c.nowPlaying.value.mode)
+        assertEquals(1, engine.played.size)
+        assertTrue(engine.played.single().contains("stream_yt2"))
+    }
+
+    @Test fun backgroundSettingPausesOrKeepsNativeAudioPlaying() = runTest {
+        val pausedSettings = InMemoryPlaybackSettings(playInBackground = false)
+        val engine = FakePlaybackEngine()
+        val c = newContainer(engine, settings = pausedSettings).controller
         c.play(TestFixtures.tracks, 0); advanceUntilIdle()
         assertTrue(c.onAppBackgrounded())
         assertFalse(c.nowPlaying.value.isPlaying)
@@ -121,7 +155,7 @@ class MusicControllerTest {
         legacy.play(listOf(legacyTrack), 0); advanceUntilIdle()
         assertTrue(legacyTrack.isLocalAudioFile)
         assertTrue(legacyEngine.played.single().startsWith("file:"))
-        assertFalse("legacy local audio may continue in the background", legacy.onAppBackgrounded())
+        assertFalse("local audio may continue in the background", legacy.onAppBackgrounded())
         assertTrue(legacy.nowPlaying.value.isPlaying)
 
         legacy.pause(); advanceUntilIdle()
@@ -136,7 +170,7 @@ class MusicControllerTest {
         assertEquals(1f, legacyEngine.lastVolume)
     }
 
-    @Test fun playInBackgroundSettingControlsYouTubePause() = runTest {
+    @Test fun playInBackgroundSettingControlsPause() = runTest {
         val settings = InMemoryPlaybackSettings(playInBackground = true)
         val c = newContainer(FakePlaybackEngine(), settings = settings).controller
         c.play(TestFixtures.tracks, 0); advanceUntilIdle()
@@ -157,11 +191,13 @@ class MusicControllerTest {
         assertEquals(Policy.SAVE_OFFLINE_OFF, c.notice.value)
     }
 
-    @Test fun nextPreviousSeekAndAutoAdvanceFromYouTube() = runTest {
+    @Test fun nextPreviousSeekAndAutoAdvanceFromEmbeddedPlayer() = runTest {
         val engine = FakePlaybackEngine()
-        val c = newContainer(engine).controller
+        val settings = InMemoryPlaybackSettings(autoRadio = false)
+        val c = newContainer(engine, settings = settings).controller
         val q = TestFixtures.tracks
         c.play(q, 0); advanceUntilIdle()
+        c.playInIframe()
         c.onYouTubeState(playing = true, ended = false)
         c.onYouTubeProgress(5_000L, 180_000L)
         assertEquals(5_000L, c.nowPlaying.value.positionMs)
@@ -183,7 +219,7 @@ class MusicControllerTest {
     @Test fun missingVideoIdIsReportedWithoutFalsePlayback() = runTest {
         val store = InMemoryIssueOutboxStore()
         val outbox = EcoIssueOutbox(store)
-        val reporter = EcoIssueReporter(outbox, { "" }, { _, _, _ -> 201 }, appVersion = "0.3.0", clock = { 1_000_000L }, idFactory = { "evt-1" })
+        val reporter = EcoIssueReporter(outbox, { "" }, { _, _, _ -> 201 }, appVersion = "0.4.0", clock = { 1_000_000L }, idFactory = { "evt-1" })
         val c = newContainer(FakePlaybackEngine(), reporter = reporter).controller
         val broken = Track("broken", MusicSource.YOUTUBE, "Broken", "Artist", youtubeVideoId = null)
         c.play(listOf(broken), 0); advanceUntilIdle()
@@ -192,16 +228,18 @@ class MusicControllerTest {
         assertEquals("TRACK_NO_VIDEO_ID", outbox.all().single().event.code)
     }
 
-    @Test fun saveToLibraryStoresBookmarkOnlyAndDoesNotFakeDownload() = runTest {
+    @Test fun saveForOfflineDownloadsRealFileAndDeduplicates() = runTest {
         val engine = FakePlaybackEngine()
         val c = newContainer(engine).controller
         c.play(TestFixtures.tracks, 0); advanceUntilIdle()
         c.saveForOffline(TestFixtures.tracks[0]); advanceUntilIdle()
         assertEquals(1, c.offline.tracks.value.size)
         val saved = c.offline.tracks.value.single()
-        assertNull("YouTube Music controls downloads", saved.localPath)
-        assertTrue(c.notice.value!!.startsWith("Saved in library (not downloadable):"))
-        assertTrue(engine.played.isEmpty())
+        assertNotNull(saved.localPath)
+        assertTrue(File(saved.localPath!!).exists())
+        assertEquals("Saved offline: Golden Hour", c.notice.value)
+        assertTrue(engine.played.any { it.contains("stream_yt1") })
+        assertTrue(engine.played.any { it.contains("yt_yt1") } || c.offline.deviceBytes() > 0)
 
         c.saveForOffline(TestFixtures.tracks[0]); advanceUntilIdle()
         assertEquals(1, c.offline.tracks.value.size)
@@ -212,7 +250,7 @@ class MusicControllerTest {
         val warnings = mutableListOf<String>()
         val reporter = EcoIssueReporter(
             outbox = outbox, pat = { "" }, post = { _, _, _ -> 201 },
-            onWarning = { warnings += it.id }, appVersion = "0.3.0",
+            onWarning = { warnings += it.id }, appVersion = "0.4.0",
             clock = { 1_000_000L }, idFactory = { "evt-1" },
         )
         val c = newContainer(FakePlaybackEngine(), catalog = TestFixtures.FakeCatalog(fail = true), reporter = reporter).controller
@@ -221,7 +259,7 @@ class MusicControllerTest {
         assertEquals(1, outbox.pendingCount())
         val event = outbox.all().single().event
         assertEquals("source_music", event.app)
-        assertEquals("0.3.0", event.appVersion)
+        assertEquals("0.4.0", event.appVersion)
         assertEquals("error", event.severity)
         assertEquals("network", event.category)
         assertEquals("SEARCH_FAILED", event.code)

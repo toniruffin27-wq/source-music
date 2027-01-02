@@ -24,6 +24,7 @@ class PackagingSafetyTest {
             "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
             "android.permission.POST_NOTIFICATIONS",
             "android.permission.WAKE_LOCK",
+            "android.permission.RECORD_AUDIO",
         )) {
             assertTrue("missing permission $p", manifest.contains("android:name=\"$p\""))
         }
@@ -46,11 +47,11 @@ class PackagingSafetyTest {
     @Test fun androidAndIosVersionsAgree() {
         val root = repoRoot()
         val gradle = File(root, "source-music-android/app/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionCode = 3"))
-        assertTrue(gradle.contains("versionName = \"0.3.0\""))
+        assertTrue(gradle.contains("versionCode = 4"))
+        assertTrue(gradle.contains("versionName = \"0.4.0\""))
         val ios = File(root, "source-music-ios/project.yml").readText()
-        assertTrue(ios.contains("MARKETING_VERSION: \"0.3.0\""))
-        assertTrue(ios.contains("CURRENT_PROJECT_VERSION: \"3\""))
+        assertTrue(ios.contains("MARKETING_VERSION: \"0.4.0\""))
+        assertTrue(ios.contains("CURRENT_PROJECT_VERSION: \"4\""))
         val androidUi = File(root, "source-music-android/app/src/main/java/com/sourcemusic/app/ui/SourceMusicApp.kt").readText()
         assertTrue(androidUi.contains("BuildConfig.VERSION_NAME"))
         val iosUi = File(root, "source-music-ios/SourceMusic/UI/Screens.swift").readText()
