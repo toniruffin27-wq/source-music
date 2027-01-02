@@ -81,6 +81,7 @@ import com.sourcemusic.app.compliance.Policy
 import com.sourcemusic.app.model.Track
 import com.sourcemusic.app.player.MusicController
 import com.sourcemusic.app.player.NowPlayingState
+import com.sourcemusic.app.settings.SharedTokenSync
 import com.sourcemusic.app.ui.theme.Sm
 import com.sourcemusic.app.ui.theme.SourceMusicTheme
 import com.sourcemusic.app.ui.theme.goldTrim
@@ -121,6 +122,10 @@ fun SourceMusicApp(container: AppContainer, embedYouTube: Boolean = true) {
 
         val now by controller.nowPlaying.collectAsState()
         val seek by controller.youTubeSeek.collectAsState()
+        val pendingSong by controller.pendingSongRequest.collectAsState()
+        LaunchedEffect(locked, pendingSong?.id) {
+            if (!locked && pendingSong != null) controller.processPendingSongRequest()
+        }
         val videoId = now.track?.takeIf { !it.isLocalAudioFile }?.youtubeVideoId
         if (host != null) {
             LaunchedEffect(videoId) { if (videoId != null) host.load(videoId) else host.clear() }
@@ -497,8 +502,10 @@ private fun QueueScreen(controller: MusicController) {
 @Composable
 private fun SettingsScreen(container: AppContainer) {
     val keys = container.keys
+    val context = LocalContext.current
     var yt by remember { mutableStateOf(keys.youTubeApiKey) }
     var gh by remember { mutableStateOf(keys.githubPat) }
+    var linkedGithub by remember { mutableStateOf(SharedTokenSync.githubPatSource(context)) }
     var playBg by remember { mutableStateOf(container.settings.playInBackground) }
     var saveOff by remember { mutableStateOf(container.settings.saveForOffline) }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -519,13 +526,23 @@ private fun SettingsScreen(container: AppContainer) {
         ) { saveOff = it; container.settings.saveForOffline = it }
         Spacer(Modifier.height(16.dp))
         Text("ECOSYSTEM", color = Sm.TextSoft, fontSize = 12.sp, letterSpacing = 1.sp)
-        KeyField("GitHub PAT (optional, issue reporting)", gh, "key_github") { gh = it }
-        Text("Fine-grained PAT for toniruffin27-wq with Issues read/write on Source-Hub only. Stored encrypted; never logged. Without a PAT, issues stay queued on this device and warn once.", color = Sm.TextSoft, fontSize = 12.sp)
+        KeyField("GitHub PAT (optional override, issue reporting)", gh, "key_github") { gh = it }
+        Text(
+            when {
+                gh.isNotBlank() -> "Using the PAT saved in Source Music (stored encrypted, never logged)."
+                linkedGithub.isNotEmpty() -> "Auto-linked from $linkedGithub. No paste needed. Leave this blank to keep automatic linking, or enter a PAT to override."
+                else -> "No GitHub token linked yet. Save one in Source Hub, Great Source AI or SourceBots and it links automatically, or enter one here. Issues stay queued until a token is available."
+            },
+            color = Sm.TextSoft, fontSize = 12.sp,
+            modifier = Modifier.testTag("github_link_status"),
+        )
         Spacer(Modifier.height(14.dp))
         PillButton("Save & send queued issues", tag = "save_keys") {
             keys.youTubeApiKey = yt; keys.githubPat = gh
+            linkedGithub = SharedTokenSync.githubPatSource(context)
             container.issueReporter?.requestFlush()
-            container.controller.showNotice("Saved. Queued issues will send when a PAT and network are available.")
+            if (yt.isNotBlank()) container.controller.retryPendingSongRequest()
+            container.controller.showNotice("Saved. Queued issues will send when a token and network are available.")
         }
         Spacer(Modifier.height(18.dp))
         Text("Keys are stored encrypted on this device and sent only to their own HTTPS service. Source Music is YouTube Music only.", color = Sm.TextSoft, fontSize = 12.sp)

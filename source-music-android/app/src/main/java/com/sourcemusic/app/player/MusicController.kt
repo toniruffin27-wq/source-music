@@ -2,6 +2,7 @@ package com.sourcemusic.app.player
 
 import com.sourcemusic.app.compliance.Policy
 import com.sourcemusic.app.data.MusicCatalog
+import com.sourcemusic.app.data.YouTubeLink
 import com.sourcemusic.app.issue.EcoIssueReporter
 import com.sourcemusic.app.model.MusicSource
 import com.sourcemusic.app.model.Track
@@ -36,6 +37,14 @@ data class SearchState(
     val message: String? = null,
 )
 
+/** Song request received from Great Source AI; stays pending until Source Music is unlocked. */
+data class PendingSongRequest(
+    val id: Long,
+    val query: String,
+    val title: String = "",
+    val autoSave: Boolean = true,
+)
+
 /**
  * The single owner of playback. YouTube Music plays only in the visible official IFrame Player; legacy
  * offline files saved by older versions play through the native engine and may continue in the background.
@@ -61,11 +70,15 @@ class MusicController(
     private val _notice = MutableStateFlow<String?>(null)
     val notice: StateFlow<String?> = _notice
 
+    private val _pendingSongRequest = MutableStateFlow<PendingSongRequest?>(null)
+    val pendingSongRequest: StateFlow<PendingSongRequest?> = _pendingSongRequest
+
     /** Pending seek for the embedded YouTube player (ms), consumed by the player view. */
     private val _youTubeSeek = MutableStateFlow<Long?>(null)
     val youTubeSeek: StateFlow<Long?> = _youTubeSeek
 
     private var searchJob: Job? = null
+    private var handoffJob: Job? = null
     private var lastEnded = 0
     private var ducked = false
 
@@ -127,6 +140,91 @@ class MusicController(
                 SearchState(query = query, loading = false, message = "Search failed. Check the network and try again.")
             }
             _search.value = next
+        }
+    }
+
+    // ---- Great Source AI handoff ----
+
+    /** Queues a song request. The UI calls processPendingSongRequest after unlock. */
+    fun receiveSongRequest(query: String, title: String, autoSave: Boolean) {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        _pendingSongRequest.value = PendingSongRequest(System.nanoTime(), q, title.trim(), autoSave)
+        _notice.value = "Song request received from Great Source AI. Unlock Source Music to play it."
+    }
+
+    fun retryPendingSongRequest() {
+        if (_pendingSongRequest.value != null) processPendingSongRequest()
+    }
+
+    /** Researches (search or link), plays, and saves to the library when saving is on. */
+    fun processPendingSongRequest() {
+        val req = _pendingSongRequest.value ?: return
+        handoffJob?.cancel()
+        handoffJob = scope.launch {
+            val direct = YouTubeLink.track(req.query)
+            if (direct != null) {
+                _search.value = SearchState(query = req.query, loading = false, results = listOf(direct))
+                playResolvedSong(listOf(direct), req)
+                return@launch
+            }
+            val c = catalog
+            if (c == null) {
+                _notice.value = "Search is not available."
+                return@launch
+            }
+            _search.value = SearchState(query = req.query, loading = true)
+            try {
+                val r = withContext(io) { c.search(req.query) }
+                _search.value = SearchState(
+                    query = req.query,
+                    loading = false,
+                    results = r.tracks,
+                    message = r.message ?: if (r.tracks.isEmpty()) "No results." else null,
+                )
+                if (r.tracks.isEmpty()) {
+                    val noKey = r.message != null && r.message!!.contains("YouTube Data API key")
+                    _notice.value = if (noKey)
+                        "Song request kept. Add a YouTube Data API key in Settings, or send a YouTube Music link from Great Source AI."
+                    else "No YouTube Music results for: " + req.query
+                    return@launch
+                }
+                playResolvedSong(r.tracks, req)
+            } catch (e: Exception) {
+                reporter?.report(
+                    severity = "error",
+                    category = "network",
+                    code = "HANDOFF_SEARCH_FAILED",
+                    message = "A song request from Great Source AI could not be searched (" + e.javaClass.simpleName + ").",
+                    screen = "search",
+                    operation = "handoff",
+                )
+                _notice.value = "Could not reach YouTube Music. The song request is kept; try again when online."
+            }
+        }
+    }
+
+    private suspend fun playResolvedSong(tracks: List<Track>, req: PendingSongRequest) {
+        _pendingSongRequest.value = null
+        play(tracks, 0)
+        val chosen = offline.find(tracks[0].key) ?: tracks[0]
+        var saved = false
+        if (req.autoSave && settings.saveForOffline && Policy.canSaveToLibrary(chosen)) {
+            try {
+                withContext(io) { offline.save(chosen) }
+                saved = true
+            } catch (e: Exception) {
+                reporter?.report(
+                    severity = "warning", category = "runtime", code = "HANDOFF_SAVE_FAILED",
+                    message = "A requested song could not be saved to the library (" + e.javaClass.simpleName + ").",
+                    screen = "now_playing", operation = "handoff",
+                )
+            }
+        }
+        _notice.value = when {
+            saved -> "Playing from Great Source AI: " + chosen.title + " · Saved in library (not downloadable)"
+            req.autoSave && !settings.saveForOffline -> "Playing from Great Source AI: " + chosen.title + " · Save for offline is off in Settings."
+            else -> "Playing from Great Source AI: " + chosen.title
         }
     }
 

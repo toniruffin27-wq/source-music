@@ -21,6 +21,7 @@ import com.sourcemusic.app.settings.EncryptedApiKeyStore
 import com.sourcemusic.app.settings.InMemoryPlaybackSettings
 import com.sourcemusic.app.settings.PlaybackSettings
 import com.sourcemusic.app.settings.PrefsPlaybackSettings
+import com.sourcemusic.app.settings.SharedTokenSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -64,7 +65,7 @@ class AppContainer(
             val offline = OfflineLibrary(File(app.filesDir, "offline"))
             val issueReporter = reporter ?: EcoIssueReporter(
                 outbox = EcoIssueOutbox(FileIssueOutboxStore(File(app.filesDir, "ecosystem/issues.json"))),
-                pat = { keys.githubPat },
+                pat = { keys.githubPat.trim().ifEmpty { SharedTokenSync.githubPat(app) } },
                 post = { url, headers, body -> http.postJson(url, headers, body) },
                 onWarning = {
                     EcoNotify.issue(

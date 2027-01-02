@@ -165,9 +165,15 @@ jobs:
           OUT="SourceMusic-${TAG}.apk"
           cp "$SRC" "$OUT"
           sha256sum "$OUT"
-          gh release create "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Source Music ${TAG#v}" \
-            --notes "Signed with the shared Source ecosystem release key (certificate SHA-256 74e8ddb4...0683). If a debug build is installed, uninstall it first; Android refuses a signed install over a debug key. Saved library, settings and lock code are kept on update; uninstalling deletes local data."
+          NOTES="Signed with the shared Source ecosystem release key (certificate SHA-256 74e8ddb4...0683). This build links tokens automatically with Source Hub, Great Source AI and SourceBots, and accepts song requests from Great Source AI. If a debug build is installed, uninstall it first; Android refuses a signed install over a debug key. Saved library, settings and lock code are kept on update; uninstalling deletes local data."
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Source Music ${TAG#v}" --notes "$NOTES"
+          else
+            gh release create "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Source Music ${TAG#v}" \
+              --notes "$NOTES"
+          fi
 
   play-internal:
     name: Play Console internal track (guarded)

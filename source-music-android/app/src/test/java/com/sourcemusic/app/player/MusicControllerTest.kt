@@ -44,6 +44,36 @@ class MusicControllerTest {
         catalog, reporter, settings,
     )
 
+    @Test fun greatSourceRequestWaitsThenResearchesPlaysAndSavesLibraryBookmark() = runTest {
+        val engine = FakePlaybackEngine()
+        val c = newContainer(engine).controller
+        c.receiveSongRequest("Golden Hour", "Golden Hour", autoSave = true)
+        advanceUntilIdle()
+        assertTrue("request must wait for unlock/process", c.nowPlaying.value.track == null)
+        assertTrue(c.pendingSongRequest.value != null)
+
+        c.processPendingSongRequest(); advanceUntilIdle()
+        assertNull(c.pendingSongRequest.value)
+        assertEquals("yt1", c.nowPlaying.value.track?.youtubeVideoId)
+        assertTrue(c.nowPlaying.value.isPlaying)
+        assertEquals(1, c.offline.tracks.value.size)
+        val saved = c.offline.tracks.value.single()
+        assertEquals("yt1", saved.id)
+        assertNull("saved request is a library bookmark only", saved.localPath)
+        assertTrue(c.notice.value!!.contains("Playing from Great Source AI"))
+        assertTrue(c.notice.value!!.contains("Saved in library (not downloadable)"))
+        assertTrue(engine.played.isEmpty())
+    }
+
+    @Test fun greatSourceRequestAcceptsYouTubeLinkWithoutSearchKey() = runTest {
+        val c = newContainer(FakePlaybackEngine()).controller
+        c.receiveSongRequest("https://music.youtube.com/watch?v=abc12345678", "", autoSave = false)
+        c.processPendingSongRequest(); advanceUntilIdle()
+        assertEquals("abc12345678", c.nowPlaying.value.track?.youtubeVideoId)
+        assertTrue(c.offline.tracks.value.isEmpty())
+        assertNull(c.pendingSongRequest.value)
+    }
+
     @Test fun onlyYouTubeMusicCatalogIsUsed() = runTest {
         val c = newContainer(FakePlaybackEngine()).controller
         assertEquals(MusicSource.YOUTUBE, MusicSource.DEFAULT)
